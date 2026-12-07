@@ -41,7 +41,7 @@ watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing a
 erp_pricing:                           # DEC-195 to DEC-209: target prices from NJT's ERP, through our API inside it
   source: erp                         # DEC-231 (1 Dec): on, for NJT to check on the live agent; until NJT's API answers (and ERP_MCP_API_KEY is in .env) the engine prices everything, and the ERP is tried again every refresh_minutes; engine: off. erp: the ERP's
   # As Is price (and Grade A, once the API gives it), the engine for the rest (a barebone, no model, a value the ERP lacks, the ERP not answering)
-  base_url: https://erp.newjaisa.com  # the key: ERP_MCP_API_KEY in .env (the internal MCP's, which the API takes)
+  base_url: https://amzuat.newjaisa.com  # the key: ERP_MCP_API_KEY in .env (the internal MCP's, which the API takes)
   timeout_seconds: 8                  # an ERP that takes longer: the engine prices the offer, the Control tab says so
   refresh_minutes: 60                 # the ERP's names (pricing_values) read again this often; kept on disk for a restart
   names_cache: data/processed/erp_names.json
