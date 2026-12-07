@@ -483,7 +483,7 @@ class Chat:
         if asks:
             rows.append({"record_id": mid, "message_id": mid, "item_index": None, "intent": "question",
                          "asks": [{"kind": k, "summary": "asks about the price"} for k in asks]})
-        self.talk.take(m, rows)
+        self.taken = self.talk.take(m, rows)  # the records as saved
 
     def step(self, minute: float) -> list[dict]:
         from purchase_agent.njt.conversation import EVERY_SEND
@@ -691,6 +691,31 @@ def test_no_stock_reply_switched_off(tmp_path):
     c.talk.s = c.s.model_copy(update={"conversation": {**c.s.conversation, "no_stock_reply": False}})
     c.says("n1", 0, "Stock nahi hai")
     assert not [r for r in c.step(1) if r["action"] == "no_stock_reply"]
+
+
+@pytest.mark.parametrize("reason, intent", [
+    ("extraction failed: RateLimitError: Error code: 429", None),  # the reading failed (7 Dec: no OpenAI credit)
+    ("details_answer but no items extracted", "details_answer"),  # read as an answer to our list, with no item
+])
+def test_no_stock_is_no_offer_and_hears_one_reply(tmp_path, reason, intent):
+    """DEC-236 (7 Dec): "Stock nahi hai" tapped on our list heard both "Koi baat nahi ji…" and "Note kar liya ji…":
+    its reading had failed, so its record went to Escalations and set a "noted" too. Said on its own with no offer
+    of theirs under way, it is not an offer whatever the reading gave, never a person's, and it hears one reply."""
+    c = Chat(tmp_path)
+    c.says("n1", 0, "Stock nahi hai", [{"item_index": None, "intent": intent, "status": "needs_human",
+                                        "outcome": "needs_human", "tab": "Escalations", "reason": reason}])
+    (r,) = c.taken
+    assert (r["status"], r["outcome"], r["tab"]) == ("not_an_offer", "not_an_offer", "Offers Log"), r
+    assert r["reason"].startswith("no stock, said on its own") and ("had failed" in r["reason"]) == (intent is None)
+    assert [x["action"] for x in c.step(1)] == ["no_stock_reply"]
+
+
+def test_no_stock_reply_covers_noted_for_the_same_message(tmp_path):
+    """DEC-236: whatever else set a "noted" for the same message, "let us know, or share the list" answered it."""
+    c = Chat(tmp_path)
+    c.says("n1", 0, "Stock nahi hai")
+    c.store.set_hold(c.chat, "offer", "n1")
+    assert [x["action"] for x in c.step(1)] == ["no_stock_reply"]
 
 
 def test_a_lot_is_quoted_to_the_trader_once_a_buyer_approves(tmp_path, monkeypatch):

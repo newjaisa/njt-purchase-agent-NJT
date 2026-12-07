@@ -616,6 +616,16 @@ class Conversation:
             other = [a for a in asks if a["kind"] == "other"]
             gone = [a for a in other if re.search(r"\b(call|phone|number|contact)\b", a.get("summary") or "", re.I)]
             asks = [a for a in asks if a not in (gone or (other if len(other) == 1 else []))]
+        # "stock nahi hai" said on its own, no offer of theirs under way (a decline has its own): its meaning needs no
+        # reading, so it is no person's, even when the reading failed or found an answer with no item (DEC-236)
+        no_stock = (not asks and not a_list and bool(replies.NO_STOCK.match(m.text or ""))
+                    and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE))
+        if no_stock:
+            out = [{**r, "status": "not_an_offer", "outcome": "not_an_offer", "tab": OFFERS_LOG,
+                    "reason": "no stock, said on its own: not an offer"
+                              + (" (the reading had failed)" if (r.get("reason") or "").startswith("extraction failed") else "")}
+                   if r.get("status") == "needs_human" and r.get("item_index") is None and not r.get("attachment_kind")
+                   else r for r in out]  # the text's record; a photo sent with it keeps its own
         self.store.set_quiet(m.chat_id, self._quiet_for(m, filed, out, asks))
         until = self.store.takeover_until(m.chat_id) or self.store.takeover_until("*")
         free = not (until and datetime.fromisoformat(until) > m.sent_at)
@@ -661,9 +671,7 @@ class Conversation:
         elif free and not asks and replies.STOCK.match(m.text or "") and not a_list \
                 and not any(r.get("item_index") is not None for r in out) and not self.store.offers(m.chat_id, ACTIVE):
             self.store.set_hold(m.chat_id, "stock", m.message_id)  # which models they have (DEC-134)
-        elif free and not asks and self.s.conversation.get("no_stock_reply") and replies.NO_STOCK.match(m.text or "") \
-                and not a_list and not any(r.get("item_index") is not None for r in out) \
-                and not self.store.offers(m.chat_id, ACTIVE):  # no offer of theirs under way: a decline has its own
+        elif free and no_stock and self.s.conversation.get("no_stock_reply"):
             self.store.set_hold(m.chat_id, "no_stock", m.message_id)  # let us know, or share the list (DEC-232)
         text_list = any(TEXT_LIST in _flags(r) for r in out)
         lot_answer = (any(r.get("outcome") == "lot_note" for r in out) and not a_list and not text_list
@@ -1961,6 +1969,9 @@ class Conversation:
                 return False
         within = timedelta(minutes=self.s.conversation.get("hold_same_kind_minutes", 10))
         sent = self.store.outgoing(EVERY_SEND, chat)
+        if kind == "offer" and reply_to and any(r["action"] == HOLDS["no_stock"][0] and r["reply_to"] == reply_to
+                                                for r in sent):
+            return False  # "let us know, or share the list" answered this message: no "noted" as well (DEC-236)
         covering = BURST_HOLDS if action in BURST_HOLDS else {action}
         if kind == "offer":  # "stock hai"'s models question just went: no "noted" as well (one reply, 28 Nov)
             covering = covering | {"stock_reply"}
