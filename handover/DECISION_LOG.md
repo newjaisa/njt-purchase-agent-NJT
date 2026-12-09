@@ -107,6 +107,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-156 | A price above our band first hears "Your price is high sir, please share your best price.", once per offer, before any counter (`autonomy.price_high`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-180 | A large lot's facts are asked once, never what any of its messages gave. | `njt/conversation.py`, `njt/lots.py` |
 | DEC-188 | A large lot goes to a buyer at once; its one message asks for photos and the QC list with the facts it lacks. | `njt/decide.py`, `njt/conversation.py` |
+| DEC-237 | No counter, and no Winning, on a target at the pricing sheet's lowest price (`target_at_floor`: a desktop with no RAM and no disk lands there), nor when the trader's price is over `decide.max_ratio_to_counter` (2) times the target: Escalations, a buyer prices it. | `njt/decide.py`, `pipeline.py` |
 
 ## Fixed replies
 
@@ -141,6 +142,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-194 | A shorter hand-to-person message: what we have, and that the team will get back, with no long list of what is still to check. | `njt/replies.py` |
 | DEC-203 | NJT's FAQ tab answers questions the agent has no fixed answer for, word for word and on its own (`autonomy.faq_reply: auto`). | `config/njt.yaml` |
 | DEC-232 | "Stock nahi hai" on its own hears "No problem sir. Whenever you have stock, do let us know or share the list.", once per requirement round (`conversation.no_stock_reply`). | `njt/conversation.py`, `config/njt.yaml` |
+| DEC-238 | A counter or "Your price is high" about one item of a message that offered several names the item; prices below 1,000 are written in rupees ("Rs 800"); a counter waiting for a buyer's tick says, per item, the trader's price, the quantity and our cash target. | `njt/replies.py`, `njt/conversation.py` |
 
 ## Lots and stock lists
 
@@ -181,6 +183,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-185 | A chat a buyer is handling stays theirs for 3 hours after their last message: a new offer then is the buyer's, with no question from the agent (`guardrails.buyer_active_hours`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-186 | Words about a call that happened send the offers discussed to a person. | `njt/replies.py` |
 | DEC-216 | Wanting to talk ("I want to discuss with you") is a call request. | `njt/replies.py` |
+| DEC-185 (fixed 9 Dec) | A trader's answer to an offer a buyer is handling keeps it the buyer's (before, the answer gave it back to the agent). | `njt/conversation.py` |
 
 ## Requirement messages
 
@@ -229,6 +232,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-178 | A message the agent starts itself waits for the morning in `conversation.night_hours` (21:00-08:00), unless the trader wrote in the last 30 minutes. | `config/njt.yaml`, `njt/conversation.py` |
 | DEC-222 | A question unanswered for `decide.ask_timeout_hours` waits for its nudge (an evening one: the morning's) and goes to a person `conversation.nudge_handover_hours` (4) after it; each send records how long the trader waited and why (`reply_timing`); a number not on the Traders tab that sends an offer is added, unticked (`conversation.add_unlisted_traders`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-224 | The data capture is the agent's only log, beside the server's `data/logs/serve.log` (`capture.*`). | `core/capture_ship.py`, `watchdog.py` |
+| DEC-239 | The Control tab warns when the last `watchdog.reading_failures` (3) AI calls all failed (no credit, a bad key): a warning only, cleared by the next call that works. | `watchdog.py`, `core/llm.py` |
 
 ## The sheet and records
 

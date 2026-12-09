@@ -31,7 +31,7 @@ _GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d,])")
 _BARE = re.compile(r"(?<![\d./])(?<!\d,)(?<!qty )(?<!qty)(?<!qty: )\d{4,}(?![\d]|,\d|/\d|\s*(?:series|pcs?\b|pieces?|nos\b|units?|qty))")  # 17500, 17500/-, 17500/pc; not 16/1000 or 17,500
 # trade shorthand without the k (glossary: "17.5" is ₹17,500): a number below 1000 that isn't RAM, storage, a
 # quantity, a generation, a screen, hours or a share
-_SMALL = re.compile(r"(?<![\w.,/:])(?<!ryzen )(?<!ryzen)(\d{1,3}(?:\.\d+)?)(?!\d|[.,]\d|\s*-?\s*(?:k\b|lakh|lac|%|\"|''|inch|in\b|gb|tb|pcs?\b|pieces?|"
+_SMALL = re.compile(r"(?<![\w.,/:])(?<!ryzen )(?<!ryzen)(?<!rs )(?<!rs\. )(?<!inr )(?<!₹)(?<!₹ )(\d{1,3}(?:\.\d+)?)(?!\d|[.,]\d|\s*-?\s*(?:k\b|lakh|lac|%|\"|''|inch|in\b|gb|tb|pcs?\b|pieces?|"
                     r"nos\b|units?|qty|gen\b|st\b|nd\b|rd\b|th\b|hours?|hrs?|days?|mins?|minutes?|x\b|/\d|-\d|series|more\b"
                     r"|am\b|pm\b|a\.m|p\.m|baje|:\d|weeks?|months?|years?|yrs?|kms?\b))")  # 26 Nov: "10 am to 7 pm" (FAQ)
 

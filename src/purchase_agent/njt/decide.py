@@ -26,11 +26,12 @@ class Rules:
     large_lot_qty: int
     large_lot_value_inr: float
     large_first: bool = False  # DEC-188: decide.large_lot_first facts: a large lot before any question (rule 7)
+    max_ratio: float | None = None  # DEC-237: decide.max_ratio_to_counter: a price this far above target, a person
 
     @classmethod
     def from_settings(cls, s) -> Rules:
         return cls(s.pricing.tolerance_pct, s.decide["large_lot_qty"], s.decide["large_lot_value_inr"],
-                   (s.decide.get("large_lot_first") or "collect") == "facts")
+                   (s.decide.get("large_lot_first") or "collect") == "facts", s.decide.get("max_ratio_to_counter"))
 
 
 class Decision(NamedTuple):
@@ -41,6 +42,18 @@ class Decision(NamedTuple):
 def _large(qty, unit_price_inr, rules: Rules) -> bool:
     """Spec §9 rule 9: over decide.large_lot_qty units or decide.large_lot_value_inr in value."""
     return bool(qty) and (qty > rules.large_lot_qty or (unit_price_inr or 0) * qty > rules.large_lot_value_inr)
+
+
+def far_off(flags, ratio: float | None, rules: Rules) -> str | None:
+    """DEC-237 (9 Dec: a desktop was countered at a tenth of the trader's price, the pricing sheet's lowest price for a
+    desktop with no RAM and no disk): a target no counter may come from, as the flag that says why. The sheet's
+    lowest price (target_at_floor) is no price for the item; a price over decide.max_ratio_to_counter times the
+    target says the target or the reading is wrong. None: the target can be countered."""
+    if "target_at_floor" in flags:
+        return "target_at_floor"
+    if rules.max_ratio and ratio is not None and ratio > rules.max_ratio:
+        return "price_far_above_target"
+    return None
 
 
 def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | None = None,
@@ -87,6 +100,8 @@ def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | No
         return Decision("needs_human", ESCALATIONS)
     if _large(qty, unit_price_inr, rules):
         return Decision("large_lot", ESCALATIONS)  # rule 9: still priced, for the buyer
+    if far_off(flags, ratio, rules):  # DEC-237: a target no counter or Winning may come from: a buyer prices it
+        return Decision("needs_human", ESCALATIONS)
     if ratio <= 1:
         return Decision("at_or_below_target", WINNING)  # rule 10
     if ratio <= 1 + rules.tolerance_pct / 100:
@@ -213,6 +228,10 @@ _NEXT_STEP = {
                  "to them yourself",  # DEC-176
     "llm_low_confidence": "Check what was read from the message",
     "price_out_of_range": "Check the price: it is outside the plausible range",
+    "target_at_floor": "Our target is the pricing sheet's lowest price, not a price for this item: price it "
+                       "yourself and reply to the trader",  # DEC-237
+    "price_far_above_target": "Their price is far above our target: check the item and our target, then reply to "
+                              "the trader yourself",  # DEC-237
     "impossible_config": "CPU and RAM don't go together: confirm with the trader",
     "ask_njt": "Not in the pricing sheet: price it by hand",
     "grade_b": "Grade B is not priced: a buyer decides",

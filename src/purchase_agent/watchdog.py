@@ -9,6 +9,7 @@ Each run it warns, on the Control tab and in the data capture (when the warnings
 - the agent's app isn't on the WhatsApp account's subscribed apps (Meta's list, read every subscription_check_minutes);
 - Meta told of an account change (account_update: a number added, the phone link changed...) within
   account_event_hours; a webhook setting changed (our own re-subscribing) is left out.
+And when the AI calls that read trader messages keep failing (reading_warning, DEC-239).
 
 Read-only: it sends and changes nothing.
 """
@@ -21,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from purchase_agent.config import Settings, get_secrets
-from purchase_agent.core import capture
+from purchase_agent.core import capture, llm
 
 IST = timezone(timedelta(hours=5, minutes=30))
 QUIET_EVENTS = {"WEBHOOK_CONFIG_UPDATED"}  # our own subscribing changes it: nothing to warn about
@@ -99,6 +100,34 @@ def warnings(s: Settings, store, now: datetime, listed: bool | None = None) -> l
     if out != _LAST["warnings"]:  # DEC-224: in the capture, once each time they change (cleared: [])
         _LAST["warnings"] = out
         capture.record("watchdog", payload={"warnings": out}, metrics={"problems": len(out)})
+    return out
+
+
+_READING: dict = {"warning": None}
+
+
+def reading_warning(s: Settings) -> str | None:
+    """DEC-239 (28 Nov-7 Dec: OpenAI's credit ran out and no trader message was read for 9 days, unnoticed): the
+    last watchdog.reading_failures AI calls all failed at the API. A warning on the Control tab and nothing else: the
+    agent goes on as before (each message it can't read goes to Escalations). Clears at the next call that works.
+    This process's calls only: a restart starts the count again."""
+    cfg = getattr(s, "watchdog", None) or {}
+    n = int(cfg.get("reading_failures") or 0)
+    out = None
+    calls = llm.recent_calls()
+    if cfg.get("enabled") and n and len(calls) >= n and not any(ok for _, ok, _ in calls[-n:]):
+        streak = []
+        for call in reversed(calls):
+            if call[1]:
+                break
+            streak.append(call)
+        first, what = streak[-1][0], streak[0][2] or "an error"
+        out = (f"the last {len(streak)}{'+' if len(streak) == len(calls) >= 50 else ''} "  # 50: all that are kept
+               f"AI calls failed, since {first.astimezone(IST):%d %b %H:%M} ({what}): trader messages aren't being "
+               f"read, each goes to Escalations; check the OpenAI account's credit and API key")
+    if out != _READING["warning"]:  # in the capture, once each time it changes (cleared: None)
+        _READING["warning"] = out
+        capture.record("watchdog", payload={"reading_warning": out}, metrics={"problems": int(bool(out))})
     return out
 
 

@@ -2322,3 +2322,26 @@ def test_the_webhook_watch_warns_before_messages_go_missing(tmp_path):
     said = watchdog.warnings(s, moved, noon, True)
     assert len(said) == 1 and "PHONE_LINK_CHANGED" in said[0] and "WEBHOOK_CONFIG_UPDATED" not in said[0], said
 
+
+def test_the_control_tab_warns_while_the_ai_calls_fail(monkeypatch):
+    """DEC-239 (28 Nov-7 Dec: OpenAI's credit ran out and no trader message was read for 9 days, unnoticed): the last
+    watchdog.reading_failures calls all failed at the API: a warning saying since when and what failed; one call that
+    works clears it. A warning only."""
+    from collections import deque
+
+    from purchase_agent import watchdog
+    from purchase_agent.core import llm
+
+    s = get_settings()
+    monkeypatch.setattr(llm, "_CALLS", deque(maxlen=50))
+    llm._note_call(True)
+    assert watchdog.reading_warning(s) is None
+    for _ in range(2):
+        llm._note_call(False, "RateLimitError (insufficient_quota)")
+    assert watchdog.reading_warning(s) is None  # two in a row: not yet
+    llm._note_call(False, "RateLimitError (insufficient_quota)")
+    said = watchdog.reading_warning(s)
+    assert said and "last 3 AI calls failed" in said and "insufficient_quota" in said and "credit" in said, said
+    llm._note_call(True)
+    assert watchdog.reading_warning(s) is None
+

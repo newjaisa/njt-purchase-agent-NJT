@@ -793,7 +793,8 @@ class Conversation:
                         "reason": f"details for a Winning offer ({prev['thread_id']})"})
             filed.append((r, {"waiting": "check"}))  # an answer about a Winning offer settles what it was asked
             return
-        if prev:
+        buyers = bool(prev) and prev["status"] == HUMAN  # read before it is superseded (9 Dec: an answer gave a
+        if prev:                                          # buyer's offer back to the agent)
             if self.carry:  # what the answer leaves out is kept from the offer, never erased (DEC-060)
                 r = self.carry(m, r, prev["record"]) or r
             if reopened:
@@ -810,7 +811,7 @@ class Conversation:
             r = self.carry(m, r, loose["record"]) or r
             r = {**r, "flags": _with_flag(r.get("flags"), "detail_from_previous_message")}
             self._save(loose, SUPERSEDED)
-        status = HUMAN if prev and prev["status"] == HUMAN else status_for(r)
+        status = HUMAN if buyers else status_for(r)
         if status == OPEN and not prev and not _listed({"record": r}) and self._buyer_active(m.chat_id, m.sent_at):
             # DEC-185 (25-26 Nov: the agent asked about offers a buyer was negotiating, once its pause ended): the buyer's
             status = HUMAN
@@ -1033,10 +1034,11 @@ class Conversation:
         new = {**new, "thread_id": o["thread_id"], "flags": _with_flag(new.get("flags"), "reply_interpreted")}
         for flag in flags:  # DEC-187: "touch_mixed", "condition_mixed": for the buyer, on the Offers Log
             new["flags"] = _with_flag(new["flags"], flag)
+        buyers = o["status"] == HUMAN  # read before it is superseded, as in _file
         self._save(o, SUPERSEDED)
         version = {"offer_id": new["record_id"], "chat_id": o["chat_id"], "thread_id": o["thread_id"], "status": "",
                    "record": new, "state": {**o["state"], "waiting": None}}
-        status = HUMAN if o["status"] == HUMAN else status_for(new)
+        status = HUMAN if buyers else status_for(new)
         self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
         self._count("reply read for its meaning")
         return True
@@ -1052,10 +1054,11 @@ class Conversation:
             ended = target["status"] in (LOST_STATUS, CLOSED)
             flags = _with_flag(r.get("flags"), "reopened") if ended else r.get("flags")
             r = {**r, "flags": flags, "thread_id": target["thread_id"]}
+            buyers = target["status"] == HUMAN  # read before it is superseded, as in _file
             self._save(target, SUPERSEDED)
             version = {"offer_id": r["record_id"], "chat_id": o["chat_id"], "thread_id": target["thread_id"], "status": "",
                        "record": r, "state": {**target["state"], "waiting": None}}
-            status = HUMAN if target["status"] == HUMAN else status_for(r)
+            status = HUMAN if buyers else status_for(r)
             self._save(version, status, **({} if status in ACTIVE else {"waiting": None}))
         names = ", ".join(dict.fromkeys(replies.label(t["record"]) for t in targets))
         self._record(o, reason=f"the trader said the price is for {names}")
@@ -1708,8 +1711,9 @@ class Conversation:
                 and not o["state"].get("high_asked") and o["record"].get("their_price_inr")]
         if high and mode(self.s, "price_high") != "off" and self._out(
                 chat, high, "price_high", ("best", None, None),
-                replies.price_high([o["record"] for o in high], self.lang(chat, now), self._seed(chat)), now,
-                label_models=[replies.label(o["record"]) for o in high], reply_to=self._counter_quote(high)):
+                replies.price_high([o["record"] for o in high], self.lang(chat, now), self._seed(chat),
+                                   self._names_items(chat, quoted := self._counter_quote(high))), now,
+                label_models=[replies.label(o["record"]) for o in high], reply_to=quoted):
             for o in self.store.offers(chat, ACTIVE):
                 if o["offer_id"] in {h["offer_id"] for h in high}:
                     self._save(o, high_asked=True)
@@ -1726,15 +1730,16 @@ class Conversation:
             gates = list(dict.fromkeys(w for o, _ in lines for w in guardrails.counter_gates(
                 o["record"], o["state"]["counters"], self.traders.get(chat), self.s)))
             how, why = ("approve", f"{APPROVAL} because " + "; ".join(gates)) if gates else ("auto", None)
+        quoted = self._counter_quote([o for o, _ in lines]) if lines else None
         if lines and self._out(chat, [o for o, _ in lines], "counter_at_target", None,
                                replies.counter([(o["record"], p[0], self._was(o) if steps[o["offer_id"]][1] == "hold"
                                                  else None) for o, p in lines],
                                                self.s.guardrails["subject_to_confirmation_text"], self.lang(chat, now),
-                                               self._seed(chat), move),
+                                               self._seed(chat), move, self._names_items(chat, quoted)),
                                now, pending={o["offer_id"]: ("counter", None, (*p, steps[o["offer_id"]][0],
                                                                          self._comparable(o) if o["record"].get("their_price_inr") else None))
-                                             for o, p in lines}, how=how, detail=why,
-                               reply_to=self._counter_quote([o for o, _ in lines])):
+                                             for o, p in lines}, how=how, detail=why and self._approval_note(why, lines),
+                               reply_to=quoted):
             return
         self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
 
@@ -2457,6 +2462,24 @@ class Conversation:
         """The offer's versions' records in the order the trader sent them: the thread as the trader built it."""
         return sorted((v["record"] for v in self.store.offers(o["chat_id"], EVERY) if v["thread_id"] == o["thread_id"]),
                       key=lambda r: r.get("sent_at") or "") or [o["record"]]
+
+    def _names_items(self, chat: str, quoted: str | None) -> bool:
+        """DEC-238 (9 Dec: "for this" quoted a four-line offer and was read as its first line's price): the message a
+        reply quotes made more than one offer, so a reply about one of them names it."""
+        return bool(quoted) and len({v["thread_id"] for v in self.store.offers(chat, EVERY)
+                                     if v["record"].get("message_id") == quoted}) > 1
+
+    @staticmethod
+    def _approval_note(why: str, lines: list[tuple]) -> str:
+        """DEC-238 (9 Dec: a buyer approved "0.3k for this" not seeing which item or how far below their price): the
+        Approve Replies row says why it waits for a tick (first, as _keep expects), then per item what the trader
+        asked and our target."""
+        items = "; ".join(
+            f"{replies.label(o['record'])}: their price {replies.shorthand(o['record']['their_price_inr'])}"
+            f"{', ' + str(o['record'].get('qty')) + ' pcs' if o['record'].get('qty') else ''}, our cash target "
+            f"{replies.shorthand(o['record']['target_inr'])}" if o["record"].get("their_price_inr") and o["record"].get("target_inr")
+            else replies.label(o["record"]) for o, _ in lines)
+        return f"{why}. {items}"
 
     def _counter_quote(self, offers: list[dict]) -> str | None:
         """DEC-086: the trader message a counter answers: their question about our price since our last counter ("what

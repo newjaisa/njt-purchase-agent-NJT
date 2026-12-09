@@ -22,6 +22,7 @@ import json
 import re
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,19 @@ T = TypeVar("T", bound=BaseModel)
 CACHE_DIR = ROOT / "data" / "cache" / "llm"
 USAGE_LOG = ROOT / "data" / "logs" / "llm_calls.jsonl"
 _LOG_LOCK = threading.Lock()  # callers may run in threads (eval --workers): one line at a time
+_CALLS: deque[tuple[datetime, bool, str]] = deque(maxlen=50)  # the latest API calls, for a watch on failing calls
+
+
+def _note_call(answered: bool, failure: str = "") -> None:
+    with _LOG_LOCK:
+        _CALLS.append((datetime.now(timezone.utc), answered, failure))
+
+
+def recent_calls() -> list[tuple[datetime, bool, str]]:
+    """This process's latest API calls, oldest first: (when, whether the API answered, what failed: the error's kind
+    and code, never its text)."""
+    with _LOG_LOCK:
+        return list(_CALLS)
 
 
 class LLMError(RuntimeError):
@@ -195,12 +209,16 @@ class LLM:
                       "output_cap" if cut else "invalid_output")
             _capture_call(request, "output_cap" if cut else "invalid_output", usage=usage,
                           seconds=round(time.monotonic() - started, 2), sent=kwargs)
+            _note_call(True)  # the API answered: no outage
             raise LLMError(f"the answer was cut off at the output cap ({cap} tokens)" if cut
                            else "the answer didn't match the schema") from None
         except Exception as e:  # an API or network failure: captured, then raised as before
             _capture_call(request, "error", error=f"{type(e).__name__}: {e}", seconds=round(time.monotonic() - started, 2),
                           sent=kwargs)
+            code = getattr(e, "code", None)
+            _note_call(False, type(e).__name__ + (f" ({code})" if isinstance(code, str) else ""))
             raise
+        _note_call(True)
 
         u = response.usage
         usage = Usage(

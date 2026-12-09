@@ -1315,6 +1315,8 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         watched = [f"the webhook watch failed ({type(e).__name__})"]
     if watched:
         warning = " | ".join(w for w in (warning, *[f"Webhooks: {w}" for w in watched]) if w)
+    if reading := watchdog.reading_warning(s):  # DEC-239: AI calls failing (a warning only)
+        warning = " | ".join(w for w in (warning, f"AI readings: {reading}") if w)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")

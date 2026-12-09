@@ -37,6 +37,7 @@ watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing a
   sends_window_minutes: 120           #   only the sends of this window count
   subscription_check_minutes: 60      # Meta's subscribed apps for the WhatsApp account read this often (the agent's app must be on it)
   account_event_hours: 48             # Meta's account events (a number added, the phone link changed) shown this long
+  reading_failures: 3                 # DEC-239 (9 Dec): the last this many AI calls all failed at the API (no credit, a bad key...): a warning, nothing else. 0: off
 
 erp_pricing:                           # DEC-195 to DEC-209: target prices from NJT's ERP, through our API inside it
   source: erp                         # DEC-231 (1 Dec): on, for NJT to check on the live agent; until NJT's API answers (and ERP_MCP_API_KEY is in .env) the engine prices everything, and the ERP is tried again every refresh_minutes; engine: off. erp: the ERP's
@@ -115,6 +116,7 @@ decide:
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_questions: 4                   # DEC-190 (28 Nov): at most this many questions in one message, deal-breakers first; the rest in the next
   ask_once: [touch, gpu_gb, screen_in, which_model]  # DEC-210: the model too (once; not given, the engine prices it). DEC-190: asked once; not answered, DEC-117's default (non-touch, no graphics card, the model's screen) instead of a second ask
+  max_ratio_to_counter: 2.0          # DEC-237 (9 Dec): their price over this many times our target: no counter, a person checks the item and the target. null: off
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up
   max_ask_rounds: 3                  # DEC-084: question messages per offer; still missing after this many, a detail the price needs goes to a person, a minor one (Grade A checks, quantity) is noted as not answered
   assume_after_asks:                 # DEC-117 (finish the flow, DEC-085; NJT's ask, 11 Nov): a detail still not given after the asks is assumed, flagged and named in our messages, instead of a person. A detail not listed here (the grade, the processor...) still goes to a person
@@ -522,4 +524,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.108.2"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.109.0"             # on every record, with the model, prompt version and config hash

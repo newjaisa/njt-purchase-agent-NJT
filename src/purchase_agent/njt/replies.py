@@ -477,13 +477,14 @@ def label(record: dict) -> str:
     return " ".join(words + ([condition] if condition else [])) or "your item"
 
 
-def about(text: str, records: list[dict], lang: str) -> str:
+def about(text: str, records: list[dict], lang: str, named: bool = False) -> str:
     """A question or request about these items: alone for one item (the message quotes the trader's own), the items
     listed below it for several; "for the items in your list" for more than LIST_NAMED items of a stock list sent as
-    a file (B4), which a buyer sends (autonomy.document_items: suggest)."""
+    a file (B4), which a buyer sends (autonomy.document_items: suggest). named: the quoted message holds other items
+    too, so one item is named as well (DEC-238)."""
     labels = list(dict.fromkeys(label(r) for r in records))
     if len(labels) <= 1:
-        return text
+        return f"{text}\n- {labels[0]}" if named and labels else text
     if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet", "photo")  # DEC-121
                                         or "text_stock_list" in (r.get("flags") or "") for r in records):  # DEC-061
         return f"{text}\n{YOUR_LIST.get(lang, YOUR_LIST['en'])}"
@@ -589,8 +590,8 @@ PRICE_HIGH = {"en": ["Your price is high sir, please share your best price."],
               "hi": ["Aapka rate high hai ji, apna best rate bataiye."]}
 
 
-def price_high(records: list[dict], lang: str = "en", seed: int = 0) -> str:
-    return about(pick(PRICE_HIGH, lang, seed), records, lang)
+def price_high(records: list[dict], lang: str = "en", seed: int = 0, named: bool = False) -> str:
+    return about(pick(PRICE_HIGH, lang, seed), records, lang, named)
 
 
 # Which offer a new price is for. Never the price itself: the question quotes their message. One earlier offer
@@ -623,8 +624,11 @@ def lot_quote(units: int, amount: float, terms: str, confirmation: str, lang: st
 
 
 def shorthand(price: float) -> str:
-    """Trade shorthand: 17500 → 17.5k, 18000 → 18k, 9850 → 9,850."""
+    """Trade shorthand: 17500 → 17.5k, 18000 → 18k, 9850 → 9,850; below 1,000 in rupees, "Rs 300", never "0.3k"
+    (9 Dec: a trader didn't understand it, DEC-238), nor a bare 300, which reads as 300k."""
     p = int(price)
+    if p < 1000:
+        return f"Rs {p}"
     return f"{p / 1000:g}k" if p % 100 == 0 else f"{p:,}"
 
 
@@ -654,12 +658,14 @@ def counter_prices(record: dict, gst_divisors: dict[str, float], factor: float, 
     return counter, walk_away
 
 
-def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int = 0, move: str = "first") -> str:
+def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int = 0, move: str = "first",
+            named: bool = False) -> str:
     """NJT's price: one item in a sentence (the message quotes the trader's offer), several one line each, named.
     Each line is (record, price) or (record, price, was): was is our earlier counter (price, GST terms) when the
     trader has since changed their GST terms, so the repeat says it is the same rate (26 Oct).
     move (DEC-083): first, up (a step up the ladder), best (its last step), hold (our earlier counter stands: the
-    trader didn't come down), revised (several items moving differently)."""
+    trader didn't come down), revised (several items moving differently). named: the quoted message holds other
+    items too, so one item is named below the sentence (DEC-238)."""
     words = GST_WORDS.get(lang, GST_WORDS["en"])
 
     def price(record: dict, value: float, was: tuple | None = None) -> str:
@@ -670,7 +676,8 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
         return SAME_RATE.get(lang, SAME_RATE["en"]).format(now=now, before=before)
     if len(lines) == 1:
         text = pick(COUNTERS.get(move, COUNTER_ONE), lang, seed).format(price=price(*lines[0]), confirmation=confirmation)
-        return f"{text} {ASSUMING[lang].format(what=what)}" if (what := assumed(lines[0][0], lang)) else text
+        text = f"{text} {ASSUMING[lang].format(what=what)}" if (what := assumed(lines[0][0], lang)) else text
+        return f"{text}\n- {label(lines[0][0])}" if named else text
     body = "\n".join(f"{label(line[0])}: {price(*line)}" + (f" ({ASSUMING_SHORT[lang]} {what})" if (what := assumed(line[0], lang)) else "")
                      for line in lines)
     return pick(COUNTER_MANY.get(move, COUNTER_MANY["first"]), lang, seed).format(confirmation=confirmation) + "\n" + body

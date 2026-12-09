@@ -42,6 +42,8 @@ RULES = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000)
     ("priced", {"ratio": 1.0}, "at_or_below_target", WINNING),  # rule 10
     ("priced", {"ratio": 1.05}, "near_target", WINNING),  # rule 11: the band's edge is in
     ("priced", {"ratio": 1.0504}, "above_band", OFFERS_LOG),  # rule 12: just past the edge, unrounded
+    ("priced", {"ratio": 11.0, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # DEC-237: the sheet's floor
+    ("priced", {"ratio": 0.9, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # never Winning on it either
     ("priced", {}, "needs_human", ESCALATIONS),  # priced, but no price to compare
     ("a_new_status", {}, "needs_human", ESCALATIONS),  # never dropped
 ])
@@ -58,6 +60,15 @@ def test_outcome_and_tabs(status, facts, outcome, tab):
     # message) only in the database (DEC-065, 26 Oct): a file, paperwork included, still shows
     hidden = outcome == "not_an_offer" and not facts.get("attachment_kind")
     assert shown_in == (set() if hidden else {OFFERS_LOG, tab})
+
+
+def test_a_price_far_above_target_gets_no_counter():
+    """DEC-237 (9 Dec: countered at a tenth of the trader's price): over decide.max_ratio_to_counter times the target, a buyer checks
+    the item and the target; at it, the ladder as before; null: off."""
+    rules = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000, max_ratio=2.0)
+    assert decide("priced", rules=rules, ratio=2.01) == ("needs_human", ESCALATIONS)
+    assert decide("priced", rules=rules, ratio=2.0) == ("above_band", OFFERS_LOG)
+    assert decide("priced", rules=RULES, ratio=11.0) == ("above_band", OFFERS_LOG)
 
 
 @pytest.mark.parametrize("first, outcome", [(True, "large_lot"), (False, "incomplete")])

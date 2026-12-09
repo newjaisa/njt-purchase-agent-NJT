@@ -28,7 +28,7 @@ from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
 from purchase_agent.njt import lot_workbook, lots, replies, specs
 from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand, gen_from_processor_number
-from purchase_agent.njt.decide import TABS, Rules, decide, route
+from purchase_agent.njt.decide import TABS, Rules, decide, far_off, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
                                         FileLayout, extract, extract_document, guess_models, read_layout)
@@ -370,7 +370,15 @@ class Pipeline:
                                "status": r.status, "flags": r.flags, "missing": r.missing, "ratio": r.ratio, "qty": r.qty,
                                "unit_price_inr": r.their_price_inr, "attachment_kind": r.attachment_kind,
                                "usable_text": usable_text, "demand_match": r.demand_match}})
-        return r.model_copy(update={"outcome": d.outcome, "tab": d.tab})
+        update = {"outcome": d.outcome, "tab": d.tab}
+        if d.outcome == "needs_human" and r.status == "priced" and (why := far_off(_split(r.flags), r.ratio, self.rules)):
+            # DEC-237: the flag and the reason say why a priced offer got no counter
+            said = (f"our target ({round(r.target_inr or 0):,}) is the pricing sheet's lowest price, not a price for "
+                    "this item" if why == "target_at_floor" else f"their price is {r.ratio:.1f} times our target "
+                    f"({round(r.target_inr or 0):,}): the item or the target may be wrong")
+            update["flags"] = ", ".join(dict.fromkeys([*_split(r.flags), why]))
+            update["reason"] = "; ".join(filter(None, [r.reason, said + ": no counter, a buyer prices it"]))
+        return r.model_copy(update=update)
 
     def _records(self, m: Message, context: list[Message], asked: str | None = None,
                  background: str | None = None, standing: dict | None = None) -> list[Record]:

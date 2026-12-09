@@ -2980,6 +2980,42 @@ def test_a_new_offer_in_a_chat_a_buyer_is_handling_is_theirs(tmp_path):
     assert "open" in [o["status"] for o in c.store.offers(c.chat, ("open",))]  # 5 hours on: the agent's again
 
 
+def test_an_answer_keeps_an_offer_a_buyer_is_handling_theirs(tmp_path):
+    """9 Dec (DEC-185 undone by an answer): a trader answered an offer a buyer was handling, the offer went back to
+    the agent and it asked RAM and storage: the check read the offer's status after marking it replaced. An answer
+    keeps a buyer's offer the buyer's, with no question or counter from the agent. Invented messages."""
+    from purchase_agent.core.message import Message
+
+    c = Chat(tmp_path)
+    echo = Message(message_id="b1", source="live", chat_id=c.chat, chat_name="t", sender="business app", sender_role="staff",
+                   direction="echo", sent_at=c.start, text="Sir any i5 8th tiny?", msg_type="text")
+    c.store.add_message(echo)
+    c.talk.on_echo(echo, c.start)
+    c.says("o1", 20, "Dell 5490 i5 8th 20 pcs 19k", [item(outcome="incomplete", missing="condition", condition=None)])
+    c.says("a1", 110, "all as is", [item("details_answer", flags="references_previous")])  # the 1-hour pause is over
+    assert [o["status"] for o in c.store.offers(c.chat, ("open", "human_handling"))] == ["human_handling"]
+    assert not [r for r in c.step(112) if r["action"] in ("ask_missing", "counter_at_target", "price_high")]
+
+
+def test_a_counter_names_its_item_when_the_message_it_quotes_holds_others(tmp_path):
+    """DEC-238 (9 Dec: "0.3k/pc ... for this" quoted a four-line offer; the trader and NJT read it as the first
+    line's price, and the buyer who ticked it saw neither the item nor the trader's price): a counter quoting a
+    message with other items names its own; one alone needs no name. The Approve Replies note gives the item, their
+    price and our target. Below 1,000 a price is in rupees ("Rs 300"), which the guardrails read as 300, never 300k.
+    Invented messages."""
+    c = Chat(tmp_path)
+    hp = {**item()["extracted"], "brand": "HP", "model_raw": "840 G5"}
+    c.says("o1", 0, "Dell 5490 i5 8th 20 pcs 19k\nHP 840 G5 i5 8th 10 pcs 15k",
+           [item(), item(item_index=2, item=OTHER["item"], extracted=hp, outcome="needs_human", tab="Escalations")])
+    [row] = [r for r in c.step(1) if r["action"] == "counter_at_target"]
+    name = replies.label(item())
+    assert row["text"].endswith(f"\n- {name}") and row["reply_to"] == "o1", row["text"]
+    assert row["mode"] == "auto" or f"{name}: their price 19k, 20 pcs, our cash target 16k" in row["detail"], row["detail"]
+    assert "\n- " not in COUNTER  # one item alone: the quoted message is it
+    assert replies.shorthand(300) == "Rs 300" and replies.shorthand(17500) == "17.5k" and replies.shorthand(9850) == "9,850"
+    assert prices("We can offer Rs 300/pc cash for this, subject to confirmation.", set()) == [300.0]
+
+
 def test_an_faq_row_answers_in_njts_own_words(tmp_path):
     """26 Nov, the FAQ tab: the model only picks the row; the agent drafts NJT's answer word for word for a buyer's
     tick (autonomy.faq_reply approve), times like "10 am" being no price. An answer the guardrails stop (it says
