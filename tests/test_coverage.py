@@ -1118,6 +1118,55 @@ def test_no_offer_waits_silently(tmp_path):
     store.close()
 
 
+def test_finished_replies_move_to_past_replies_a_day_on(monkeypatch, tmp_path):
+    """DEC-242 (9 Dec: a new draft sat below weeks of finished rows): an Approve Replies row that is done (sent,
+    cancelled, expired, not delivered) moves to Past Replies outputs.past_replies_after_hours after it was made;
+    one still waiting, held, failed or unconfirmed stays, however old, and so does a done one younger than that.
+    A moved row that changes again is written on Past Replies, never back on Approve Replies. Invented rows."""
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    monkeypatch.setattr(jobs, "PAST_EVERY", 0)  # hourly live; each pass here
+    store = Store(tmp_path / "live.db")
+    now = datetime.now(timezone.utc)
+    for rid, status, hours in (("old-sent", "sent", 30), ("old-waiting", "waiting", 30), ("old-failed", "failed", 30),
+                               ("old-unconfirmed", "unconfirmed", 30), ("new-sent", "sent", 2)):
+        store.add_outgoing({"reply_id": rid, "chat_id": "919800000000", "phone": "919800000000", "offer_ids": [],
+                            "action": "counter_at_target", "mode": "approve", "text": "Our rate for this is 16k/pc.",
+                            "status": status, "detail": None, "created_at": (now - timedelta(hours=hours)).isoformat(),
+                            "label_numbers": [], "reply_to": None})
+
+    class Sheet:  # what each tab gets, and the rows moved
+        def __init__(self):
+            self.tabs, self.moved = {}, []
+
+        def upsert(self, tab, rows, columns, buyer_columns=()):
+            self.tabs.setdefault(tab, []).extend(r["reply_id"] for r in rows if "reply_id" in r)
+            return SimpleNamespace(added=len(rows), updated=0, existing=True)
+
+        def move_rows(self, source, dest, keys, columns, buyer_columns=()):
+            self.moved.append((source, dest, list(keys)))
+            return len(keys)
+
+        def rows(self, tab):
+            return []
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    settings, sheet = get_settings(), Sheet()
+    jobs.sync_sheet(settings, store, sheet, "")
+    assert sheet.moved == [(jobs.PENDING_REPLIES.name, jobs.PAST_REPLIES.name, ["old-sent"])], sheet.moved
+    jobs.sync_sheet(settings, store, sheet, "")
+    assert len(sheet.moved) == 1, sheet.moved  # moved once
+    store.update_outgoing("old-sent", status="undelivered", detail="not delivered: number not on WhatsApp")
+    store.update_outgoing("old-waiting", status="cancelled", detail="the buyer took over")
+    before = list(sheet.tabs[jobs.PENDING_REPLIES.name])
+    jobs.sync_sheet(settings, store, sheet, "")
+    assert sheet.tabs[jobs.PENDING_REPLIES.name][len(before):] == ["old-waiting"], sheet.tabs
+    assert sheet.tabs[jobs.PAST_REPLIES.name] == ["old-sent"], sheet.tabs  # its new status, on its own tab
+    assert sheet.moved[-1] == (jobs.PENDING_REPLIES.name, jobs.PAST_REPLIES.name, ["old-waiting"]), sheet.moved
+    store.close()
+
+
 def test_every_shared_tab_says_whether_a_row_came_from_a_group_or_a_dm(monkeypatch, tmp_path):
     """DEC-147 (19 Nov): the shared tabs (Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Trader
     Questions, Pushes) hold rows from DMs and from traders' groups alike. A "channel" column says which: DM or Group.

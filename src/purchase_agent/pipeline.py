@@ -203,6 +203,11 @@ def _both_grades(priced, cfg) -> dict:
                 quote_grade_a_inr=quotes["grade_a"], quote_as_is_inr=quotes["as_is"])
 
 
+def _spaced(phrase: str) -> str:
+    """A phrase as a pattern whose spaces also take commas, "&", "+" or "-" ("no ram, no ssd"; DEC-241)."""
+    return r"[\s,&+-]*".join(re.escape(w) for w in phrase.lower().split())
+
+
 def _split(joined: str) -> list[str]:
     return joined.split(", ") if joined else []
 
@@ -356,9 +361,30 @@ class Pipeline:
         """At least one record per inbound message, whatever fails (coverage invariant), each with
         its outcome and tab. asked: the question an offer in this chat waits on (DEC-076). background: with memory
         on, the trader's memory and the chat's open offers, for the reader."""
-        records = self._records(m, context, asked, background, standing)
+        records = self._barebones(m, self._records(m, context, asked, background, standing))
         usable_text = any(r.item_index is not None for r in records)  # the text (or caption) held an offer
         return [self.decided(r, usable_text) for r in records]
+
+    def _barebones(self, m: Message, records: list[Record]) -> list[Record]:
+        """2G (DEC-241; 8-9 Dec: a trader offering units without processor was asked processor, RAM and storage over
+        three messages): an item the trader calls a barebone or without processor (decide.barebone_words, in its own
+        line, or anywhere in a message offering one item) is flagged barebone_stated: a buyer prices it at once,
+        with no question first. Never a stock list's or a lot's rows: their quotation prices them."""
+        words = self.s.decide.get("barebone_words") or []
+        said = re.compile("|".join(rf"(?<![a-z]){_spaced(w)}(?![a-z])" for w in words), re.I) if words else None
+        items = [r for r in records if r.item_index is not None and not r.lot_id and not r.attachment_kind
+                 and "text_stock_list" not in r.flags]
+        if not said or not items:
+            return records
+        out = []
+        for r in records:
+            text = (m.text or "") if len(items) == 1 else ((r.extracted or {}).get("raw_span") or "")
+            if r in items and said.search(text):
+                r = r.model_copy(update={"flags": ", ".join(dict.fromkeys([*_split(r.flags), "barebone_stated"])),
+                                         "reason": "; ".join(filter(None, [r.reason, "the trader says it is a barebone or "
+                                                                        "without processor: a buyer prices it"]))})
+            out.append(r)
+        return out
 
     def decided(self, r: Record, usable_text: bool = False) -> Record:
         d = decide(r.status, rules=self.rules, flags=_split(r.flags), missing=_split(r.missing), ratio=r.ratio,

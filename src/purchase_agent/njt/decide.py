@@ -15,7 +15,8 @@ from purchase_agent.njt.specs import words as specs_words
 
 OFFERS_LOG, WINNING, LOST, ESCALATIONS, LOTS = "Offers Log", "Winning", "Lost", "Escalations", "Lots"
 DOCUMENTS = {"pdf", "spreadsheet"}  # stock lists: one the agent didn't read (switched off, file missing) goes to a buyer
-VALIDATION = {"llm_low_confidence", "price_out_of_range"}  # rule 3: flags that send an item to a human
+VALIDATION = {"llm_low_confidence", "price_out_of_range",  # rule 3: flags that send an item to a human
+              "barebone_stated"}  # DEC-241: a barebone or without processor, in the trader's words: a buyer prices it
 # A stock list that couldn't be read into items (spec §13): a buyer opens the file
 DOCUMENT_PROBLEMS = {"pdf_no_items", "spreadsheet_no_items", "document_too_large", "document_unreadable"}
 
@@ -142,6 +143,9 @@ TABS = (
 # Tabs the conversation layer keeps (spec §14), besides the records' tabs above
 PENDING_REPLIES = Tab("Approve Replies", ("reply_id", "created", "trader_phone", "action", "mode", "draft_text",
                                           "status", "detail", "offers"), ("approve", "edited_text", "channel"))
+# DEC-242 (9 Dec: new drafts sat below weeks of finished ones): finished rows, a day on, out of Approve Replies
+PAST_REPLIES = Tab("Past Replies", PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
+PAST_STATUSES = ("sent", "cancelled", "expired", "undelivered")  # done: nothing left for a buyer to do on the row
 CONTROL = Tab("Control", ("control", "last_job_run", "pipeline_version", "sources_warning"), ("sending_enabled",))
 # DEC-046's 80/20: messages that went out on their own vs work for a person, over the last 7 days
 AUTONOMY = Tab("Autonomy", ("window", "agent_share", "by_the_agent", "for_a_person", "counters_approved",
@@ -170,6 +174,8 @@ NOTES = {
           "our_offer.",
     "Approve Replies": "Messages the agent wrote that need a buyer's OK before they go: tick approve (edit the text first "
                        "if you like). A suggestion is for you to send yourself from the WhatsApp Business app.",
+    "Past Replies": "Rows from Approve Replies that are done (sent, cancelled, expired or not delivered), moved here "
+                    "a day after they were made, as they were. Read only.",
     "Trader Questions": "Questions from traders that only a person can answer. The agent has told the trader you'll get "
                         "back; reply from the WhatsApp Business app, then tick handled.",
     "Traders": "NJT's traders. Day to day: tick buyer_has_it while you handle a trader yourself (a call, the app), and "
@@ -228,6 +234,8 @@ _NEXT_STEP = {
                  "to them yourself",  # DEC-176
     "llm_low_confidence": "Check what was read from the message",
     "price_out_of_range": "Check the price: it is outside the plausible range",
+    "barebone_stated": "The trader says it is a barebone or without processor: price it yourself and reply to the "
+                       "trader",  # DEC-241
     "target_at_floor": "Our target is the pricing sheet's lowest price, not a price for this item: price it "
                        "yourself and reply to the trader",  # DEC-237
     "price_far_above_target": "Their price is far above our target: check the item and our target, then reply to "

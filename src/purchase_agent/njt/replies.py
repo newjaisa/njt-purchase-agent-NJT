@@ -94,6 +94,51 @@ YOUR_LIST = {"en": "(for the items in your list)", "hi": "(list ke items ke liye
 YOUR_MESSAGE = {"en": "(for the models in your message)", "hi": "(aapke message ke models ke liye)"}
 GST_WORDS = {"en": {"plus_gst": " + GST", "incl_gst": " incl. GST", "cash": " cash"},
              "hi": {"plus_gst": " + GST", "incl_gst": " GST ke saath", "cash": " cash"}}
+TAX_PAID = " taxpaid"  # DEC-240: GST included, in the words of a trader who writes "tp" or "tax paid"
+SAYS_TAX_PAID = re.compile(r"\btax\s*-?\s*paid\b|\d\s*k?\s*(?:/-)?\s*t\.?p\b\.?", re.I)  # "3350 tp", "17.5k tp", "tax paid"
+SAYS_INCL_GST = re.compile(r"\bincl(?:\.|uding|usive)?\s*(?:of\s*)?gst\b|\bwith\s*gst\b|\bgst\s*(?:incl|inclusive|included)\b"
+                           r"|\bgst\s*ke\s*saath\b", re.I)
+
+
+def gst_words(record: dict, lang: str = "en", terms: str | None = None) -> str:
+    """A price's GST terms in our message (" + GST", " incl. GST", " cash"); GST included is " taxpaid" when the
+    trader writes it that way (record["gst_said"], set by the conversation from their messages: DEC-240). terms: other
+    terms than the record's (an earlier counter's)."""
+    terms = terms if terms is not None else record.get("gst_terms") or ""
+    if terms == "incl_gst" and record.get("gst_said") == "taxpaid":
+        return TAX_PAID
+    return GST_WORDS.get(lang, GST_WORDS["en"]).get(terms, "")
+
+
+_SAID_CUT = re.compile(r"@|\s[–—-]+\s|\b\d+\s*(?:nos?|pcs?|pieces?|units?|qty)\b|\bqty\b|(?:\brs\.?|₹|\binr)\s*\d"
+                       r"|\b\d+(?:\.\d+)?\s*k\b|\+\s*gst|\bincl|\bcash\b|\bt\.?p\b|\btax\s*paid|\brate\b|\bprice\b", re.I)
+
+
+_GRADE_SAID = re.compile(r"\bgrade\b|\bas[\s-]*is\b|\ba\+|\bimport", re.I)
+
+
+def said_as(raw_span: str | None, record: dict, condition: str | None = None) -> str | None:
+    """2E (DEC-240; 9 Dec: our price per model, as the trader listed them): the item as the trader named it in
+    their line ("Dell 5490 i5 8th 8/256"), cut before their quantity, price or terms, with the grade
+    our price is for (condition) when their words don't say one. None when that leaves nothing usable (no model or
+    brand of the item in it, or too long): our label."""
+    text = " ".join((raw_span or "").split())
+    if price := ((record.get("extracted") or {}).get("price_text") or "").strip():
+        text = text.split(price)[0] if price in text else text
+    if cut := _SAID_CUT.search(text):
+        text = text[: cut.start()]
+    text = text.strip(" -–—:,.;/*")
+    x = record.get("extracted") or {}
+    known = [w.lower() for w in (x.get("model_raw"), x.get("brand")) if w and w.lower() != "other"]
+    if not text or len(text) > 60 or not any(w in text.lower() for w in known):
+        return None
+    grade = {"grade_a": "Grade A", "as_is": "As Is"}.get(condition or "")
+    return f"{text} {grade}" if grade and not _GRADE_SAID.search(text) else text
+
+
+def name(record: dict) -> str:
+    """The item in a counter: as the trader named it (record["said_as"], DEC-240), else our label."""
+    return record.get("said_as") or label(record)
 CONDITIONS = {"grade_a": "Grade A", "as_is": "As Is"}  # in the item's name: a Grade A and an As Is item differ
 COUNTER_ONE = {"en": ["Our rate for this is {price}, {confirmation}.", "We can offer {price} for this, {confirmation}."],
                "hi": ["Is pe humara rate {price} hai, {confirmation}."]}
@@ -357,7 +402,7 @@ def recap_line(r: dict, price: bool = True) -> str:
         parts.append(f"{'Grade A' if r['condition'] == 'grade_a' else 'As Is'} {told}")
     if price and r.get("their_price_inr") and e.get("price_kind") != "lot":  # never a price for a lot (DEC-026)
         said = f" {told}" if "gst_terms_from_memory" in flags else ""
-        parts.append(f"at {shorthand(r['their_price_inr'])}/pc{GST_WORDS['en'].get(r.get('gst_terms') or '', '')}{said}")
+        parts.append(f"at {shorthand(r['their_price_inr'])}/pc{gst_words(r)}{said}")
     return ", ".join(parts)
 
 
@@ -482,7 +527,7 @@ def about(text: str, records: list[dict], lang: str, named: bool = False) -> str
     listed below it for several; "for the items in your list" for more than LIST_NAMED items of a stock list sent as
     a file (B4), which a buyer sends (autonomy.document_items: suggest). named: the quoted message holds other items
     too, so one item is named as well (DEC-238)."""
-    labels = list(dict.fromkeys(label(r) for r in records))
+    labels = list(dict.fromkeys(name(r) for r in records))  # our label, or the trader's words for a counter's item
     if len(labels) <= 1:
         return f"{text}\n- {labels[0]}" if named and labels else text
     if len(labels) > LIST_NAMED and all(r.get("attachment_kind") in ("pdf", "spreadsheet", "photo")  # DEC-121
@@ -666,20 +711,18 @@ def counter(lines: list[tuple], confirmation: str, lang: str = "en", seed: int =
     move (DEC-083): first, up (a step up the ladder), best (its last step), hold (our earlier counter stands: the
     trader didn't come down), revised (several items moving differently). named: the quoted message holds other
     items too, so one item is named below the sentence (DEC-238)."""
-    words = GST_WORDS.get(lang, GST_WORDS["en"])
-
     def price(record: dict, value: float, was: tuple | None = None) -> str:
-        now = f"{shorthand(value)}/pc{words.get(record.get('gst_terms') or '', '')}"
+        now = f"{shorthand(value)}/pc{gst_words(record, lang)}"
         if not was or was[1] == (record.get("gst_terms") or "unknown"):
             return now
-        before = f"{shorthand(was[0])}/pc{words.get(was[1] or '', '')}"
+        before = f"{shorthand(was[0])}/pc{gst_words(record, lang, was[1] or '')}"
         return SAME_RATE.get(lang, SAME_RATE["en"]).format(now=now, before=before)
     if len(lines) == 1:
         text = pick(COUNTERS.get(move, COUNTER_ONE), lang, seed).format(price=price(*lines[0]), confirmation=confirmation)
         text = f"{text} {ASSUMING[lang].format(what=what)}" if (what := assumed(lines[0][0], lang)) else text
-        return f"{text}\n- {label(lines[0][0])}" if named else text
-    body = "\n".join(f"{label(line[0])}: {price(*line)}" + (f" ({ASSUMING_SHORT[lang]} {what})" if (what := assumed(line[0], lang)) else "")
-                     for line in lines)
+        return f"{text}\n- {name(lines[0][0])}" if named else text
+    body = "\n".join(dict.fromkeys(f"{name(line[0])}: {price(*line)}" + (f" ({ASSUMING_SHORT[lang]} {what})" if (what := assumed(line[0], lang)) else "")
+                     for line in lines))  # one line per name and price (two models on one line of theirs)
     return pick(COUNTER_MANY.get(move, COUNTER_MANY["first"]), lang, seed).format(confirmation=confirmation) + "\n" + body
 
 

@@ -3016,6 +3016,56 @@ def test_a_counter_names_its_item_when_the_message_it_quotes_holds_others(tmp_pa
     assert prices("We can offer Rs 300/pc cash for this, subject to confirmation.", set()) == [300.0]
 
 
+def test_counters_name_items_as_the_trader_did_in_their_order_and_terms(tmp_path):
+    """DEC-240 (9 Dec: our price per model, as the trader listed them): a counter's lines name each item in the trader's
+    own words from the line that offered it (cut before their quantity, price and terms; the grade added when they
+    didn't say it), in the order they
+    offered them; GST included is "taxpaid" for a trader who writes "tp" or "tax paid", "incl. GST" otherwise. At
+    send, the guardrails find each line's item by those words: no price is read as above its walk-away. A line
+    with no model or brand of its item in it keeps our label. Invented messages."""
+    c = Chat(tmp_path)
+    hp = {**item()["extracted"], "brand": "HP", "model_raw": "840 G5", "price_text": "17k tp", "gst_terms": "incl_gst",
+          "raw_span": "HP 840 G5 i5 8th 8/256 10pcs 17k tp"}
+    dell = {**item()["extracted"], "price_text": "19k tp", "gst_terms": "incl_gst", "raw_span": "Dell 5490 i5 8th 8/256 20 pcs 19k tp"}
+    c.says("o1", 0, "HP 840 G5 i5 8th 8/256 10pcs 17k tp\nDell 5490 i5 8th 8/256 20 pcs 19k tp",
+           [item(item_index=2, gst_terms="incl_gst", extracted=dell),  # handed over out of order: the order is theirs
+            item(item_index=1, item=OTHER["item"], target_inr=14000.0, their_price_inr=17000.0, ratio=1.21, qty=10,
+                 gst_terms="incl_gst", extracted=hp)])
+    [row] = [r for r in c.step(1) if r["action"] == "counter_at_target"]
+    lines = row["text"].splitlines()[1:]
+    assert [x.split(": ")[0] for x in lines] == ["HP 840 G5 i5 8th 8/256 As Is", "Dell 5490 i5 8th 8/256 As Is"], row["text"]
+    assert all(x.endswith("/pc taxpaid") for x in lines), row["text"]
+    c.talk.send(row, row["text"], c.start + timedelta(minutes=2))
+    after = next(r for r in c.store.outgoing(EVERY_SEND, c.chat) if r["reply_id"] == row["reply_id"])
+    assert after["status"] == "blocked" and "switched off" in after["detail"], after  # the test's kill switch, only
+    assert "most we can pay" not in after["detail"] and "highest price" not in after["detail"], after
+    assert replies.gst_words({"gst_terms": "incl_gst"}) == " incl. GST"  # a trader who writes "incl gst", or neither
+    assert replies.SAYS_TAX_PAID.search("4050 tp") and replies.SAYS_TAX_PAID.search("rate is tax paid")
+    assert not replies.SAYS_TAX_PAID.search("tpm module") and replies.SAYS_INCL_GST.search("17.5 incl gst")
+    assert replies.said_as("i5 8th 8/256 19k", {"extracted": {"brand": "Dell", "model_raw": "5490"}}) is None
+
+
+def test_a_question_for_one_item_holds_no_other_items_counter(tmp_path):
+    """DEC-240 (9 Dec: "no waiting"): an item at questions holds no other item's counter: it goes in the same pass.
+    The trader's details answer that names no item ("8 256") is the asked item's, not the countered one's, though
+    the counter went last. Invented messages."""
+    c = Chat(tmp_path)
+    hp = {**item()["extracted"], "brand": "HP", "model_raw": "840 G5", "raw_span": "HP 840 G5 i5 8th 10pcs 17k"}
+    c.says("o1", 0, "Dell 5490 i5 8th 8/256 20 pcs 19k\nHP 840 G5 i5 8th 10pcs 17k",
+           [item(), item(item_index=2, item=OTHER["item"], outcome="incomplete", missing="ram_gb, storage_gb",
+                         their_price_inr=17000.0, ratio=None, extracted=hp)])
+    rows = c.step(1)
+    assert {"ask_missing", "counter_at_target"} <= {r["action"] for r in rows}
+    c.sent(1)
+    for row in [r for r in rows if r["action"] == "counter_at_target" and r["mode"] != "auto"]:  # as if ticked
+        c.talk._sent(row, row["text"], f"wamid.{row['reply_id']}", c.start + timedelta(minutes=2))
+    answer = {k: None for k in item()["extracted"]} | {"ram_gb": 8, "storage_gb": 256}
+    c.says("a1", 3, "8 256", [{"item_index": 1, "intent": "details_answer", "extracted": answer, "outcome": "incomplete",
+                               "tab": "Offers Log", "flags": "", "missing": ""}])
+    [taken] = [r for r in c.taken if r.get("intent") == "details_answer" or r.get("thread_id")]
+    assert taken.get("thread_id") == "o1-2", taken  # the HP, asked for its RAM and storage
+
+
 def test_an_faq_row_answers_in_njts_own_words(tmp_path):
     """26 Nov, the FAQ tab: the model only picks the row; the agent drafts NJT's answer word for word for a buyer's
     tick (autonomy.faq_reply approve), times like "10 am" being no price. An answer the guardrails stop (it says

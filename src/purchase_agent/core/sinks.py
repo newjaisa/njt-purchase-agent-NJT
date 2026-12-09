@@ -327,6 +327,29 @@ class GoogleSheet:
             "rule": {"condition": {"type": "BOOLEAN"}, "showCustomUi": True}}}]})
 
     @_sheet_call
+    def move_rows(self, source: str, dest: str, keys: Sequence[str], columns: Sequence[str],
+                  buyer_columns: Sequence[str] = ()) -> int:
+        """Rows of one tab, found by their key (the first column), to another tab with the same columns (made if
+        missing), buyers' columns as they are; then deleted from the first. How many moved."""
+        try:
+            ws = self._ws(source)
+        except gspread.WorksheetNotFound:
+            return 0
+        values, h, wanted = ws.get_all_values(), self.h, {str(k) for k in keys}
+        if len(values) < h:
+            return 0
+        header = values[h - 1]
+        found = [dict(zip(header, row)) for row in values[h:] if row and row[0] in wanted]
+        if not found:
+            return 0
+        self.upsert(dest, found, columns, buyer_columns)
+        first = ws.col_values(1)  # read again just before deleting: a row added meanwhile shifts the others
+        doomed = sorted((n for n, key in enumerate(first, start=1) if n > h and key in wanted), reverse=True)
+        self.book.batch_update({"requests": [{"deleteDimension": {"range": {
+            "sheetId": ws.id, "dimension": "ROWS", "startIndex": n - 1, "endIndex": n}}} for n in doomed]})
+        return len(doomed)
+
+    @_sheet_call
     def upsert(self, tab: str, rows: list[dict], columns: Sequence[str],
                buyer_columns: Sequence[str] = ()) -> Upserted:
         """Creates the tab and its header if missing. Two rows with one key would overwrite each other,

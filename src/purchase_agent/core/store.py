@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     created_at TEXT NOT NULL,
     sent_at TEXT,
     synced_at TEXT,                    -- when last written to the Approve Replies tab
+    archived_at TEXT,                  -- when its row moved to the tab of finished replies (Past Replies)
     label_numbers TEXT,                -- JSON: numbers in the names the text uses (models), never prices
     reply_to TEXT                      -- the trader's message it quotes, as a person replies on WhatsApp
 );
@@ -285,6 +286,8 @@ class Store:
             self.db.execute("ALTER TABLE outbox ADD COLUMN label_numbers TEXT")  # a store from before B3
         if "reply_to" not in outbox:
             self.db.execute("ALTER TABLE outbox ADD COLUMN reply_to TEXT")  # a store from before 23 Oct
+        if "archived_at" not in outbox:
+            self.db.execute("ALTER TABLE outbox ADD COLUMN archived_at TEXT")  # a store from before 9 Dec
         if "quiet_seconds" not in {r["name"] for r in self.db.execute("PRAGMA table_info(chats)")}:
             self.db.execute("ALTER TABLE chats ADD COLUMN quiet_seconds INTEGER")  # a store from before 26 Oct
         if "about" not in {r["name"] for r in self.db.execute("PRAGMA table_info(asks)")}:
@@ -795,6 +798,18 @@ class Store:
     def unsynced_outgoing(self) -> list[dict]:
         return [{**dict(r), "offer_ids": json.loads(r["offer_ids"])} for r in
                 self.db.execute("SELECT * FROM outbox WHERE synced_at IS NULL AND mode != 'auto' ORDER BY created_at")]
+
+    def outgoing_to_archive(self, before: datetime, statuses: tuple[str, ...]) -> list[str]:
+        """Drafts on the sheet that are done (statuses), made before `before`, whose row hasn't moved yet."""
+        marks = ",".join("?" * len(statuses))
+        return [r[0] for r in self.db.execute(
+            f"SELECT reply_id FROM outbox WHERE mode != 'auto' AND archived_at IS NULL AND synced_at IS NOT NULL "
+            f"AND status IN ({marks}) AND julianday(created_at) < julianday(?) ORDER BY created_at",
+            (*statuses, before.isoformat()))]
+
+    def archive_outgoing(self, reply_ids: list[str]) -> None:
+        now = _now()
+        self.db.executemany("UPDATE outbox SET archived_at = ? WHERE reply_id = ?", [(now, i) for i in reply_ids])
 
     def mark_outgoing_synced(self, reply_ids: list[str]) -> None:
         now = _now()

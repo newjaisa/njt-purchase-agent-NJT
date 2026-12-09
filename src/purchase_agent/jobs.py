@@ -60,7 +60,7 @@ from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, FAQ_COLUMNS, FAQ_TAB, WINNING, GROUP_UNLISTED, LOTS,
                                        NEEDS_REPLY, NOTES,
-                                       PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
+                                       PAST_REPLIES, PAST_STATUSES, PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
 from purchase_agent.njt.extract import (draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_note_facts,
                                        read_profile)
@@ -856,6 +856,10 @@ def forget_sheets() -> None:
     _SUMMARIES.clear()
 
 
+PAST_EVERY = 3600  # seconds between moves of finished rows to Past Replies (DEC-242): each move reads the tab
+_PAST_MOVED: dict[str, float] = {}  # when this process last looked
+
+
 def _summary_due(tab: str, content) -> bool:
     last = _SUMMARIES.get(tab)
     return not last or last[1] != json.dumps(content, sort_keys=True) or time.monotonic() - last[0] >= SUMMARY_EVERY
@@ -1031,6 +1035,7 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
     tabs = [*((t.name, (*t.columns, *t.buyer_columns), True, ("resolved",) if t.name == "Escalations" else ())
               for t in TABS),
             (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
+            (PAST_REPLIES.name, (*PAST_REPLIES.columns, *PAST_REPLIES.buyer_columns), True, ()),  # DEC-242
             (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
             ("Traders", TRADERS, False, TRADER_TICKS),
             (FAQ_TAB, FAQ_COLUMNS, False, ("active",)),
@@ -1162,10 +1167,22 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
                  "status": plain.send_status(d["status"]), "detail": plain.clean(d["detail"]),
                  "offers": ", ".join(d["offer_ids"]), "approve": False,
                  "edited_text": "", "channel": channel_of(d["chat_id"])} for d in drafts]
-        res = write(PENDING_REPLIES.name, rows, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
-        if res.added and not res.existing:
-            sheet.checkbox(PENDING_REPLIES.name, "approve")
+        moved = {d["reply_id"] for d in drafts if d.get("archived_at")}  # its row is on Past Replies now (DEC-242)
+        if waiting := [r for r in rows if r["reply_id"] not in moved]:
+            res = write(PENDING_REPLIES.name, waiting, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
+            if res.added and not res.existing:
+                sheet.checkbox(PENDING_REPLIES.name, "approve")
+        if done := [r for r in rows if r["reply_id"] in moved]:
+            write(PAST_REPLIES.name, done, PAST_REPLIES.columns, PAST_REPLIES.buyer_columns)
         store.mark_outgoing_synced([d["reply_id"] for d in drafts])
+    hours = s.outputs.get("past_replies_after_hours")  # DEC-242: finished rows, a day on, to Past Replies, hourly
+    if hours and time.monotonic() - _PAST_MOVED.get("at", -PAST_EVERY) >= PAST_EVERY:
+        if stale := store.outgoing_to_archive(datetime.now(timezone.utc) - timedelta(hours=hours), PAST_STATUSES):
+            n = sheet.move_rows(PENDING_REPLIES.name, PAST_REPLIES.name, stale, PAST_REPLIES.columns,
+                                PAST_REPLIES.buyer_columns)
+            store.archive_outgoing(stale)
+            print(f"sheet tab {PAST_REPLIES.name}: {n or 0} rows moved from {PENDING_REPLIES.name}")
+        _PAST_MOVED["at"] = time.monotonic()
     if pending:
         rows = route(pending)
         for t in TABS:

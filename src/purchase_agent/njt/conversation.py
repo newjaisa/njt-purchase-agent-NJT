@@ -388,6 +388,15 @@ def _spreads(r: dict, offers: list[dict], text: str | None) -> bool:
     return len({_model_key(o["record"]) or replies.label(o["record"]) for o in offers}) <= 1
 
 
+ANSWER_FIELDS = {"condition": "condition_norm", "price": "unit_price_inr"}  # a question's key: the reader's field
+
+
+def _answers(r: dict, field: str) -> bool:
+    """The reading gives a detail our question asked (field: the keys asked, "ram_gb,storage_gb" or a pair "a+b")."""
+    x = r.get("extracted") or {}
+    return any(x.get(ANSWER_FIELDS.get(k, k)) is not None for k in re.split(r"[,+]", field) if k)
+
+
 def _names_any(text: str | None, pool: list[dict]) -> bool:
     """The message itself names one of these offers' items: a model number or a brand ("27 with gst" names none)."""
     words = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
@@ -899,6 +908,11 @@ class Conversation:
                 if len(hit) == 1:
                     return hit[0]
                 pool = hit
+        if r.get("intent") == "details_answer" and not _names_any(m.text, pool):  # DEC-240: our question and
+            asked = [o for o in pool if o["state"].get("waiting") in ("ask", "check")  # another item's counter out:
+                     and _answers(r, o["state"].get("field") or "")]  # the details go to the item asked for them
+            if len(asked) == 1:
+                return asked[0]
         if not _names_any(m.text, pool) and (countered := self._under_counter(m, pool)):
             pool = countered  # "27 with gst" after our counter or "your best price?": the countered offer (DEC-081)
             if len(pool) == 1:
@@ -1373,13 +1387,15 @@ class Conversation:
         if chat in open_asks and self._asks(chat, now):
             return  # the agent asked for their best price: that answer comes first
         self._answers_to_counters(chat, now)
-        holding = False
+        holding = set()
         for o in self.store.offers(chat, ACTIVE):
             if self._settle(o, now) and o["state"]["waiting"] in ("ask", "check", "draft"):
-                holding = True  # one question at a time; a counter doesn't hold new offers back
+                holding.add(o["state"]["waiting"])  # one question at a time; a counter doesn't hold new offers back
         free = [o for o in self.store.offers(chat, ACTIVE) if not o["state"]["waiting"]]
         if not holding:
             self._next(chat, free, now)
+        elif "draft" not in holding:  # DEC-240: a question out for one item holds no other item's counter
+            self._next(chat, free, now, counters_only=True)
         elif self._with_a_buyer(chat):  # only a buyer's approval holds the chat: the recap still goes (DEC-081)
             self._thank(chat, [o for o in free if not self._unchecked(o)], now)
         self._nudge(chat, now)
@@ -1645,8 +1661,9 @@ class Conversation:
         self._save(o, LOST_STATUS, waiting=None)
         self._count(f"lost: {reason}")
 
-    def _next(self, chat: str, free: list[dict], now: datetime) -> None:
-        """The next message for offers not waiting on anything: an ask, else counters, else a Grade A check."""
+    def _next(self, chat: str, free: list[dict], now: datetime, counters_only: bool = False) -> None:
+        """The next message for offers not waiting on anything: an ask, else counters, else a Grade A check.
+        counters_only: a question of ours is out for another item (DEC-240): its counters only, nothing asked."""
         open_ = [o for o in free if o["status"] == OPEN]
         if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
             for o in open_:  # nothing the agent writes can reach this trader: a person takes every open offer
@@ -1654,7 +1671,8 @@ class Conversation:
                 what = f"missing {plain.fields(r.get('missing'))}" if r.get("outcome") == "incomplete" else "above our price"
                 self._escalate(o, "needs_human", f"{what}: the agent can't message this trader ({blocked[0]})")
             return
-        for o in [o for o in free if o["status"] in ACTIVE and o["state"].get("which") and "which" not in o["state"]["asked"]]:
+        for o in [o for o in free if o["status"] in ACTIVE and o["state"].get("which") and "which" not in o["state"]["asked"]
+                  and not counters_only]:
             which = o["state"]["which"]  # which offer the price is for, first (DEC-071, DEC-073)
             options = [x["record"] for t in (which if isinstance(which, list) else [which]) if (x := self._latest(chat, t))]
             labels = [replies.label(x) for x in options]
@@ -1668,7 +1686,7 @@ class Conversation:
                 return
         # 1. every question the offers need, in one message (DEC-084): deal-breakers first, DEC-027's checks once the
         # grade is known, the quantity; a stock list's items in a message of their own, after: theirs is a suggestion
-        active = [o for o in free if o["status"] in ACTIVE]
+        active = [o for o in free if o["status"] in ACTIVE and not counters_only]
         needs = {o["offer_id"]: self._needed(o) for o in active}
         for listed in (False, True):
             lacking = [o for o in active if needs[o["offer_id"]] and _listed(o) == listed]
@@ -1688,10 +1706,13 @@ class Conversation:
                                           more=any(o["state"].get("rounds") for o in lacking)), now,
                          pending={o["offer_id"]: ("ask", ",".join(needs[o["offer_id"]]), None) for o in lacking},
                          reply_to=self._quote(lacking, "check" if checks else "detail")):
+                asked = {o["offer_id"] for o in lacking}  # DEC-240: the other items' counters go now, not after
+                self._next(chat, [o for o in free if o["offer_id"] not in asked], now, counters_only=True)
                 return
             break  # this ask couldn't go: nothing goes ahead of it
         asks_off = mode(self.s, "ask_missing") == "off"
-        for o in [o for o in open_ if o["record"].get("outcome") == "incomplete" and not self._names_price(o)]:
+        for o in [o for o in open_ if o["record"].get("outcome") == "incomplete" and not self._names_price(o)
+                  and not counters_only]:
             missing = _missing(o["record"])
             left = any((k := self._ask_key(f, missing)) and k not in o["state"]["asked"] for f in self.asks)
             if asks_off or not left:  # a question still to ask, for this offer or another, waits for its turn
@@ -1711,9 +1732,9 @@ class Conversation:
                 and not o["state"].get("high_asked") and o["record"].get("their_price_inr")]
         if high and mode(self.s, "price_high") != "off" and self._out(
                 chat, high, "price_high", ("best", None, None),
-                replies.price_high([o["record"] for o in high], self.lang(chat, now), self._seed(chat),
+                replies.price_high([self._worded(o) for o in high], self.lang(chat, now), self._seed(chat),
                                    self._names_items(chat, quoted := self._counter_quote(high))), now,
-                label_models=[replies.label(o["record"]) for o in high], reply_to=quoted):
+                label_models=[replies.name(self._worded(o)) for o in high], reply_to=quoted):
             for o in self.store.offers(chat, ACTIVE):
                 if o["offer_id"] in {h["offer_id"] for h in high}:
                     self._save(o, high_asked=True)
@@ -1722,7 +1743,8 @@ class Conversation:
         for o in [o for o in above if steps[o["offer_id"]][1] == "person" or o["state"]["counters"] >= cap]:
             del steps[o["offer_id"]]  # still pushing after our best, or after our holds (DEC-063, DEC-086)
             self._hand_over(chat, o, self._negotiation(o), now, outcome="needs_negotiation", hold="question")
-        lines = [(o, p) for o in above if o["offer_id"] in steps and (p := self._prices(o, steps[o["offer_id"]][0]))]
+        lines = [(o, p) for o in sorted(above, key=self._trader_order)  # in the order they offered them (2E, DEC-240)
+                 if o["offer_id"] in steps and (p := self._prices(o, steps[o["offer_id"]][0]))]
         moves = {steps[o["offer_id"]][1] for o, _ in lines}
         move = next(iter(moves)) if len(moves) == 1 else "revised"
         how, why = mode(self.s, "counter_at_target"), None
@@ -1732,7 +1754,7 @@ class Conversation:
             how, why = ("approve", f"{APPROVAL} because " + "; ".join(gates)) if gates else ("auto", None)
         quoted = self._counter_quote([o for o, _ in lines]) if lines else None
         if lines and self._out(chat, [o for o, _ in lines], "counter_at_target", None,
-                               replies.counter([(o["record"], p[0], self._was(o) if steps[o["offer_id"]][1] == "hold"
+                               replies.counter([(self._worded(o), p[0], self._was(o) if steps[o["offer_id"]][1] == "hold"
                                                  else None) for o, p in lines],
                                                self.s.guardrails["subject_to_confirmation_text"], self.lang(chat, now),
                                                self._seed(chat), move, self._names_items(chat, quoted)),
@@ -1741,7 +1763,8 @@ class Conversation:
                                              for o, p in lines}, how=how, detail=why and self._approval_note(why, lines),
                                reply_to=quoted):
             return
-        self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
+        if not counters_only:
+            self._thank(chat, free, now)  # 3. nothing else to say: a Winning offer hears back
 
     @staticmethod
     def _asked_before(offers: list[dict], keys: list[str]) -> bool:
@@ -1761,7 +1784,7 @@ class Conversation:
     def _recap(self, chat: str, won: list[dict], action: str, reply_to: str, now: datetime) -> None:
         """DEC-078: the offer restated as the agent has it (config, answers, quantity, price), subject to
         confirmation, so a misread detail is caught before NJT acts. Once: a blocked one goes when sending is allowed."""
-        records = [o["record"] for o in won]
+        records = [self._worded(o) for o in won]  # their GST words (DEC-240); the recap names the item our way
         priced = [o for o in won if not self._lot(o)]  # a lot's line carries no price (DEC-026): not checked as one
         self._out(chat, priced, action, None, replies.recap(records, self.s.guardrails["subject_to_confirmation_text"],
                                                             self.lang(chat, now)),
@@ -2463,6 +2486,31 @@ class Conversation:
         return sorted((v["record"] for v in self.store.offers(o["chat_id"], EVERY) if v["thread_id"] == o["thread_id"]),
                       key=lambda r: r.get("sent_at") or "") or [o["record"]]
 
+    def _worded(self, o: dict) -> dict:
+        """The offer's record as our messages name it (DEC-240): said_as, the item in the trader's own words from the
+        line that offered it (the thread's first version); gst_said "taxpaid" when the trader writes "tp" or "tax paid"
+        more often than "incl GST". The same at drafting and at sending, so the guardrails find each line's item.
+        Our label instead once the trader changed a spec their line named (a corrected RAM, another model)."""
+        first, now = self._versions(o)[0], o["record"]
+        was, is_ = first.get("extracted") or {}, now.get("extracted") or {}
+        same = all(was.get(k) is None or is_.get(k) is None or was[k] == is_[k]
+                   for k in ("brand", "model_raw", "cpu_tier", "cpu_gen", "ram_gb", "storage_gb"))
+        said = replies.said_as(was.get("raw_span"), first, now.get("condition")) if same else None
+        return {**o["record"], "said_as": said, "gst_said": "taxpaid" if self._says_tax_paid(o["chat_id"]) else None}
+
+    def _says_tax_paid(self, chat: str) -> bool:
+        """DEC-240 (9 Dec: GST included in the words the trader uses): the trader's
+        own messages, the last 200, say GST included as "tp" / "tax paid" more often than "incl GST" / "with GST"."""
+        texts = [m.text or "" for m in self.store.chat_messages(chat, datetime(9999, 1, 1, tzinfo=timezone.utc), 200)
+                 if m.direction == "inbound"]
+        paid = sum(len(replies.SAYS_TAX_PAID.findall(t)) for t in texts)
+        return paid > sum(len(replies.SAYS_INCL_GST.findall(t)) for t in texts)
+
+    def _trader_order(self, o: dict) -> tuple:
+        """Where the trader offered the item: their message's time, then its line (2E, DEC-240)."""
+        first = self._versions(o)[0]
+        return first.get("sent_at") or "", first.get("item_index") or 0
+
     def _names_items(self, chat: str, quoted: str | None) -> bool:
         """DEC-238 (9 Dec: "for this" quoted a four-line offer and was read as its first line's price): the message a
         reply quotes made more than one offer, so a reply about one of them names it."""
@@ -2695,10 +2743,11 @@ class Conversation:
         walk: dict[str, float] = {}
         for o in offers:
             if p := self._prices(o):
-                name = replies.label(o["record"])
+                name = replies.name(self._worded(o))  # as the counter names it (DEC-240)
                 walk[name] = min(p[1], walk.get(name, p[1]))  # two items with one name: the lower walk-away
         context = self._context(row["chat_id"], now)
-        context.label_numbers = guardrails.label_numbers([replies.label(o["record"]) for o in offers]) | set(
+        context.label_numbers = guardrails.label_numbers([n for o in offers for n in (replies.label(o["record"]),
+                                                                                         replies.name(self._worded(o)))]) | set(
             json.loads(row.get("label_numbers") or "[]") if isinstance(row.get("label_numbers"), str) else row.get("label_numbers") or [])
         lot_quote = row["action"] == "lot_quote"
         if lot_quote:  # DEC-116: never above the price a buyer saw in the draft (a replaced draft has none)

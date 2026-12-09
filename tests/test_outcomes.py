@@ -44,6 +44,7 @@ RULES = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000)
     ("priced", {"ratio": 1.0504}, "above_band", OFFERS_LOG),  # rule 12: just past the edge, unrounded
     ("priced", {"ratio": 11.0, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # DEC-237: the sheet's floor
     ("priced", {"ratio": 0.9, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # never Winning on it either
+    ("incomplete", {"missing": ["cpu_gen"], "flags": ["barebone_stated"]}, "needs_human", ESCALATIONS),  # DEC-241: no question
     ("priced", {}, "needs_human", ESCALATIONS),  # priced, but no price to compare
     ("a_new_status", {}, "needs_human", ESCALATIONS),  # never dropped
 ])
@@ -69,6 +70,44 @@ def test_a_price_far_above_target_gets_no_counter():
     assert decide("priced", rules=rules, ratio=2.01) == ("needs_human", ESCALATIONS)
     assert decide("priced", rules=rules, ratio=2.0) == ("above_band", OFFERS_LOG)
     assert decide("priced", rules=RULES, ratio=11.0) == ("above_band", OFFERS_LOG)
+
+
+def test_a_barebone_in_the_traders_words_goes_to_a_buyer(monkeypatch):
+    """DEC-241 (9 Dec: units offered "without processor" were asked processor, RAM and storage over three messages):
+    an item its line calls a barebone or without processor (decide.barebone_words; any line of a message offering
+    one item) goes to a buyer, never a question; the other items of the message as before. Invented messages."""
+    from types import SimpleNamespace
+
+    from purchase_agent import pipeline
+    from purchase_agent.config import get_settings
+    from purchase_agent.core.message import Message
+    from purchase_agent.njt.extract import ExtractedItem, MessageExtraction
+    from purchase_agent.njt.pricing import PriceResult
+
+    base = dict({f: None for f in ExtractedItem.model_fields}, references_previous=False, working="working", device_type="desktop", cpu_vendor="intel", cpu_tier="i5", cpu_gen=None,
+                ram_gb=None, storage_gb=None, condition_norm="as_is", qty=30, unit_price_inr=6000, gst_terms="cash",
+                price_text="6k", price_kind="per_unit", llm_confidence="high")
+    lines = {"HP 800 G3 mini w/o processor 30 pcs 6k": ("HP", "800 G3"), "Dell 7050 micro i5 30 pcs 6k": ("Dell", "7050")}
+    items = [ExtractedItem(**{**base, "item_index": n, "raw_span": text, "brand": brand, "model_raw": model})
+             for n, (text, (brand, model)) in enumerate(lines.items(), start=1)]
+    pick = []
+    monkeypatch.setattr(pipeline, "extract", lambda *a, **k: SimpleNamespace(
+        parsed=MessageExtraction(intent="new_offer", items=pick, asks=[]), from_cache=True, model="stub",
+        prompt_version="stub", usage=None))
+    pipe = pipeline.Pipeline(get_settings(), SimpleNamespace(sheet_hash="stub", price=lambda q: PriceResult(status="incomplete")),
+                             llm=None)
+
+    def read(text, chosen):
+        pick[:] = chosen
+        m = Message(message_id=f"m{len(text)}", source="live", chat_id="919800000000", chat_name="t", sender="t",
+                    sender_role="trader", direction="inbound", sent_at="2026-12-09T11:00:00+05:30", text=text, msg_type="text")
+        return {r.item_index: r for r in pipe.process(m, []) if r.item_index}
+
+    both = read("\n".join(lines), items)
+    assert "barebone_stated" in both[1].flags and (both[1].outcome, both[1].tab) == ("needs_human", ESCALATIONS), both[1]
+    assert "barebone_stated" not in both[2].flags and both[2].outcome != "needs_human", both[2]
+    one = read("Dell 7050 micro i5 30 pcs 6k\nall barebones, no RAM no SSD", [items[1]])  # one item: the whole message
+    assert "barebone_stated" in one[2].flags and one[2].outcome == "needs_human", one[2]
 
 
 @pytest.mark.parametrize("first, outcome", [(True, "large_lot"), (False, "incomplete")])

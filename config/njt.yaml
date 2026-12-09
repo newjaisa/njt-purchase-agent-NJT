@@ -116,6 +116,7 @@ decide:
   ask_timeout_hours: 12               # DEC-059: a question the reply doesn't answer, or no reply in this time → unclear_after_ask (Escalations)
   max_questions: 4                   # DEC-190 (28 Nov): at most this many questions in one message, deal-breakers first; the rest in the next
   ask_once: [touch, gpu_gb, screen_in, which_model]  # DEC-210: the model too (once; not given, the engine prices it). DEC-190: asked once; not answered, DEC-117's default (non-touch, no graphics card, the model's screen) instead of a second ask
+  barebone_words: [barebone, barebones, bare bone, without processor, w/o processor, without cpu, w/o cpu, no processor, no cpu, without ram ssd, without ram and ssd, no ram no ssd, no ram no hdd, no ram no disk]  # DEC-241 (9 Dec): an item the trader calls one of these goes to a buyer at once (no questions, no counter); []: off
   max_ratio_to_counter: 2.0          # DEC-237 (9 Dec): their price over this many times our target: no counter, a person checks the item and the target. null: off
   max_asks: 2                        # DEC-078: a question the trader passes over (more stock, a correction) is asked again once they're quiet; passed over this many times, a person follows up
   max_ask_rounds: 3                  # DEC-084: question messages per offer; still missing after this many, a detail the price needs goes to a person, a minor one (Grade A checks, quantity) is noted as not answered
@@ -464,7 +465,8 @@ outputs:
   google_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # "NJT Purchase Agent"
   real_data_sheet_id: "1SgFIZVXjlgpAxZqmXa4HXUcqDvV6j8Nr8id9sk56yfU"  # the sheet real chats may go to. Real chats go to google_sheet_id only when it equals this (Hard rule 5)
   google_service_account_json_env: GOOGLE_SA_JSON
-  tabs: [Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Trader Questions, Traders, Pushes, Autonomy, PO Tracking, Control]  # 26 Oct: Pending Replies → Approve Replies, Needs Reply → Trader Questions (jobs --setup-sheet renames them)
+  tabs: [Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Past Replies, Trader Questions, Traders, Pushes, Autonomy, PO Tracking, Control]  # 26 Oct: Pending Replies → Approve Replies, Needs Reply → Trader Questions (jobs --setup-sheet renames them)
+  past_replies_after_hours: 24        # DEC-242 (9 Dec): an Approve Replies row that is done (sent, cancelled, expired, not delivered) moves to Past Replies this long after it was made; null: never
   header_row: 2                       # 26 Oct: row 1 of each tab says what the tab is for; the column names are on row 2
 
 eval:
@@ -524,4 +526,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.109.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.110.0"             # on every record, with the model, prompt version and config hash

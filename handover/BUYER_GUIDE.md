@@ -14,6 +14,7 @@ Check these tabs a few times a day, in this order:
 |---|---|---|
 | **Escalations** | offers and messages that need a person: an offer the agent can't price, a large lot, a question it can't answer, an email, photos with no offer. Each row has the reason and a suggested next step. | Write your name in `assigned_buyer`, deal with it (reply to the trader from the app if needed), tick `resolved`. |
 | **Approve Replies** | messages waiting for your tick: counters, lot offers, and answers the agent drafted. For a counter or an answer, the trader has already heard "will check and get back to you". A row whose `mode` says it is a suggestion is for you to send yourself from the app. | Read `draft_text`. To change it, type your version in `edited_text`. Tick `approve`: it goes within seconds. A draft you leave unticked is never sent, and lapses when WhatsApp's 24 hours run out. |
+| **Past Replies** | Approve Replies rows that are done (sent, cancelled, expired or not delivered), moved here a day after they were made | Nothing: it is the record. |
 | **Trader Questions** | questions the agent couldn't answer, traders who asked for a call, other numbers they gave | Reply or call, then tick `handled`. |
 | **Winning** | offers at or near NJT's target, waiting for you | Confirm the deal with the trader yourself, then set `status` to `bought` or `dropped`. |
 | **Lost** | offers that ended without a deal: the trader declined, didn't reply, or stayed above our price | Read it; nothing to tick. |
