@@ -223,10 +223,13 @@ class GoogleSheet:
         ({column: choices}) where they pick one, and a note on each header cell saying what the column holds ({column:
         text}). A tab whose header is still on row 1 (made before notes) gets rows inserted above it; columns a tab
         lacks are added at the end of its header. Tabs and rows already there are kept; an empty default tab
-        ("Sheet1") is removed. Returns what it did."""
-        done, requests, h = [], [], self.h
+        ("Sheet1") is removed. Each tab's formatting goes in a batch of its own: one Google refuses is said in what it
+        returns, and the other tabs still get theirs (9 Dec: a tab with frozen columns stopped every tab's since
+        28 Nov). Returns what it did."""
+        done, h = [], self.h
         for tab, header, keyed, ticks, note, *more in tabs:
             dropdowns, column_notes = (more + [{}, {}])[:2]
+            requests = []
             try:
                 ws = self._ws(tab)
             except gspread.WorksheetNotFound:
@@ -258,11 +261,16 @@ class GoogleSheet:
             if note and h > 1:  # in the first visible column: a keyed tab's column A is hidden
                 first = 1 if keyed else 0
                 ws.update([[note]], rowcol_to_a1(1, first + 1))
+                end = max(len(header), first + 1)
                 width = {"sheetId": ws.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": first,
-                         "endColumnIndex": max(len(header), first + 1)}
-                requests += [{"unmergeCells": {"range": width}}, {"mergeCells": {"range": width, "mergeType": "MERGE_ALL"}},
+                         "endColumnIndex": end}
+                # Google merges no cells across a frozen column's edge (a buyer froze the tab's first columns): then
+                # the note stays in its cell and runs over the empty ones beside it
+                across = first < ws.frozen_col_count < end
+                requests += [*([] if across else [{"unmergeCells": {"range": width}},
+                                                  {"mergeCells": {"range": width, "mergeType": "MERGE_ALL"}}]),
                              {"repeatCell": {"range": width, "cell": {"userEnteredFormat": {
-                                 "textFormat": {"italic": True}, "wrapStrategy": "WRAP",
+                                 "textFormat": {"italic": True}, "wrapStrategy": "OVERFLOW_CELL" if across else "WRAP",
                                  "backgroundColor": {"red": 0.93, "green": 0.95, "blue": 0.97}}},
                                  "fields": "userEnteredFormat(textFormat,wrapStrategy,backgroundColor)"}}]
             requests += [
@@ -285,7 +293,11 @@ class GoogleSheet:
                               "startColumnIndex": current.index(c), "endColumnIndex": current.index(c) + 1},
                     "rows": [{"values": [{"note": text}]}], "fields": "note"}} for c, text in column_notes.items()
                   if c in current)]
-        order = {tab: n for n, (tab, *_) in enumerate(tabs)}
+            try:
+                self.book.batch_update({"requests": requests})
+            except gspread.exceptions.APIError as e:  # this tab only; the others go on
+                done.append(f"{tab}: Google refused its formatting ({str(e)[:200]})")
+        order, requests = {tab: n for n, (tab, *_) in enumerate(tabs)}, []
         for ws in self.book.worksheets():
             if ws.title in order:
                 requests.append({"updateSheetProperties": {"properties": {"sheetId": ws.id, "index": order[ws.title]},
