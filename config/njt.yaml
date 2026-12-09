@@ -526,4 +526,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.110.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.110.1"             # on every record, with the model, prompt version and config hash

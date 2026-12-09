@@ -245,6 +245,7 @@ Code comments cite decision numbers (DEC-…); each comment states the rule itse
 |---|---|
 | `handover/BUYER_GUIDE.md` | for NJT's buyers: the sheet day to day, taking over a chat, the Traders tab |
 | `handover/DEPLOYMENT.md` | the server, installing, updating, troubleshooting |
+| `handover/DATA_CAPTURE.md` | the agent's add-only record: what it holds, its upload to S3, setting up a bucket, the daily tables |
 | `handover/DEVELOPMENT.md` | changing the agent: setting up, the rules the code keeps, versions, tests, shipping |
 | `handover/DECISION_LOG.md` | the decisions the code uses, one line each |
 | `handover/ERP_PRICING_API.md` | the pricing API inside NJT's ERP: deploying, the key, its methods, how the agent uses it |

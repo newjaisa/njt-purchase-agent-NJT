@@ -145,6 +145,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-203 | NJT's FAQ tab answers questions the agent has no fixed answer for, word for word and on its own (`autonomy.faq_reply: auto`). | `config/njt.yaml` |
 | DEC-232 | "Stock nahi hai" on its own hears "No problem sir. Whenever you have stock, do let us know or share the list.", once per requirement round (`conversation.no_stock_reply`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-240 | Counter lines name each item as the trader wrote it (their line, cut before quantity, price and terms; the grade added when they didn't say it; our label otherwise), in the order they offered them, each going as soon as it is priced, a question out for another item holding none back; a details answer naming no item goes to the item asked for those details. GST included reads "taxpaid" for a trader who writes "tp" or "tax paid", "incl. GST" otherwise. | `njt/replies.py`, `njt/conversation.py` |
+| DEC-243 | A question about one item of a message that offered several names the item under its heading, in the trader's words. | `njt/replies.py`, `njt/conversation.py` |
 | DEC-238 | A counter or "Your price is high" about one item of a message that offered several names the item; prices below 1,000 are written in rupees ("Rs 800"); a counter waiting for a buyer's tick says, per item, the trader's price, the quantity and our cash target. | `njt/replies.py`, `njt/conversation.py` |
 
 ## Lots and stock lists

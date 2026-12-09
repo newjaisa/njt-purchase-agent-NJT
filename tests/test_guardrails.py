@@ -3047,6 +3047,7 @@ def test_counters_name_items_as_the_trader_did_in_their_order_and_terms(tmp_path
 
 def test_a_question_for_one_item_holds_no_other_items_counter(tmp_path):
     """DEC-240 (9 Dec: "no waiting"): an item at questions holds no other item's counter: it goes in the same pass.
+    The question names its item, as the trader wrote it, since the message it quotes holds another (DEC-243).
     The trader's details answer that names no item ("8 256") is the asked item's, not the countered one's, though
     the counter went last. Invented messages."""
     c = Chat(tmp_path)
@@ -3056,6 +3057,8 @@ def test_a_question_for_one_item_holds_no_other_items_counter(tmp_path):
                          their_price_inr=17000.0, ratio=None, extracted=hp)])
     rows = c.step(1)
     assert {"ask_missing", "counter_at_target"} <= {r["action"] for r in rows}
+    [ask] = [r for r in rows if r["action"] == "ask_missing"]
+    assert ask["text"].startswith("A few details please:\n- HP 840 G5 i5 8th") and ask["reply_to"] == "o1", ask["text"]
     c.sent(1)
     for row in [r for r in rows if r["action"] == "counter_at_target" and r["mode"] != "auto"]:  # as if ticked
         c.talk._sent(row, row["text"], f"wamid.{row['reply_id']}", c.start + timedelta(minutes=2))

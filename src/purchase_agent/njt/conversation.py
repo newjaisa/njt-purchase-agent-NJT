@@ -1698,14 +1698,17 @@ class Conversation:
                 keys = keys[:cap]
                 lacking = [o for o in lacking if set(needs[o["offer_id"]]) & set(keys)]
                 needs = {i: [k for k in ks if k in keys] for i, ks in needs.items()}
-            questions = [(k, [o["record"] for o in lacking if k in needs[o["offer_id"]]]) for k in keys]
+            # DEC-243: the items as the trader named them, and named even when one, if the quoted message held others
+            questions = [(k, [self._worded(o) for o in lacking if k in needs[o["offer_id"]]]) for k in keys]
             checks = all(k in self.checks for k in keys)
+            quoted = self._quote(lacking, "check" if checks else "detail")
             if self._out(chat, lacking, "grade_a_check" if checks else "ask_missing", None,
                          replies.ask_many(questions, self.lang(chat, now), self._seed(chat),
                                           again=self._asked_before(lacking, keys),
-                                          more=any(o["state"].get("rounds") for o in lacking)), now,
+                                          more=any(o["state"].get("rounds") for o in lacking),
+                                          named=self._names_items(chat, quoted)), now,
                          pending={o["offer_id"]: ("ask", ",".join(needs[o["offer_id"]]), None) for o in lacking},
-                         reply_to=self._quote(lacking, "check" if checks else "detail")):
+                         reply_to=quoted):
                 asked = {o["offer_id"] for o in lacking}  # DEC-240: the other items' counters go now, not after
                 self._next(chat, [o for o in free if o["offer_id"] not in asked], now, counters_only=True)
                 return

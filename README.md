@@ -11,6 +11,7 @@ Everything for running, using and changing the agent is in `handover/`:
 - `handover/HANDOVER.md`: what the agent does, how a message goes through, how to run it, the sheet, the settings and the code
 - `handover/BUYER_GUIDE.md`: for NJT's buyers: working with the agent day to day, in the sheet and the WhatsApp Business app
 - `handover/DEPLOYMENT.md`: the server, installing, updating and troubleshooting
+- `handover/DATA_CAPTURE.md`: the data capture: what it records, its S3 bucket and how to set one up
 - `handover/DEVELOPMENT.md`: changing the agent safely: setting up, the rules the code keeps, versions, tests, shipping
 - `handover/DECISION_LOG.md`: the decisions the code uses (the DEC-… its comments cite)
 - `handover/pricing_logic.md`: how target prices are worked out, for offers and lots

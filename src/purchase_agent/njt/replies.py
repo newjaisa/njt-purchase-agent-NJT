@@ -599,29 +599,30 @@ def question(field: str, records: list[dict], lang: str = "en", seed: int = 0) -
     return pick(options, lang, seed)
 
 
-def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0) -> str:
-    return about(question(field, records, lang, seed), records, lang)
+def ask(field: str, records: list[dict], lang: str = "en", seed: int = 0, named: bool = False) -> str:
+    return about(question(field, records, lang, seed), records, lang, named)
 
 
 def ask_many(questions: list[tuple[str, list[dict]]], lang: str = "en", seed: int = 0, again: bool = False,
-             more: bool = False) -> str:
+             more: bool = False, named: bool = False) -> str:
     """DEC-084: every question in one message, numbered, in the order given (deal-breakers first). One question alone
     reads as before. Several items are named once at the top; a question that isn't for all of them names its own.
     The heading: "Still need:" when it asks something again, "A few more details please:" for new questions after an
-    earlier message (DEC-154: the rest after the deal-breakers)."""
+    earlier message (DEC-154: the rest after the deal-breakers). named: the quoted message holds other items too, so
+    one item is named as well (DEC-243); items as the trader named them when the records carry it (name)."""
     if len(questions) == 1:
-        return ask(questions[0][0], questions[0][1], lang, seed)
+        return ask(questions[0][0], questions[0][1], lang, seed, named)
     records = [r for _, recs in questions for r in recs]
-    labels = list(dict.fromkeys(label(r) for r in records))
+    labels = list(dict.fromkeys(name(r) for r in records))
     words = ASK_MANY.get(lang, ASK_MANY["en"])
     lines = []
     for n, (field, recs) in enumerate(questions, start=1):
         text = question(field, recs, lang, seed)
-        names = list(dict.fromkeys(label(r) for r in recs))
+        names = list(dict.fromkeys(name(r) for r in recs))
         if len(labels) > 1 and len(names) < len(labels) and len(names) <= LIST_NAMED:
             text += ONLY_FOR.get(lang, ONLY_FOR["en"]).format(items=", ".join(names))
         lines.append(f"{n}. {text}")
-    return about(words["again" if again else "more" if more else "first"], records, lang) + "\n" + "\n".join(lines)
+    return about(words["again" if again else "more" if more else "first"], records, lang, named) + "\n" + "\n".join(lines)
 
 
 def best_price(records: list[dict], lang: str = "en", seed: int = 0) -> str:
