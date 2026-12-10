@@ -183,7 +183,7 @@ autonomy:                             # off | suggest | approve | auto
     max_ratio: 1.5                    # DEC-246 (10 Dec; was 1.30): their price at most this x target. Above it the counter waits for a buyer's tick; over decide.max_ratio_to_counter (2.0), no counter at all (DEC-237)
     max_value_inr: 500000             # DEC-246 (10 Dec; was 300000): their price x quantity; no quantity stated → approval. Over decide.large_lot_value_inr (also 5 lakh) an offer is a large lot: a buyer's, never countered by the agent
     max_round: 2                      # placeholder: counters 1 and 2 on their own; later rounds approved
-    trader_column: auto_counter       # the Traders tab column NJT ticks for traders whose counters may go on their own
+    trader_column: null               # DEC-247 (10 Dec: "Take everyone for auto counter"): every trader, ticked or not. A column name (auto_counter): only traders ticked in it on the Traders tab
     allowed_flags:                    # any other flag on the offer stops it (a flag added later too): something was assumed, derived or unusual
       - pricing_rules_unconfirmed     # gated by pricing.rules_confirmed instead
       - ram_type_from_gen_rule        # DEC-021 (Agreed): RAM type from the generation

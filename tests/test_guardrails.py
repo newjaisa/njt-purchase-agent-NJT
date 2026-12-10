@@ -350,7 +350,6 @@ GATES = [
     ("worth too much", {"qty": 50}, 0, TICKED, True, False),
     ("quantity not stated", {"qty": None}, 0, TICKED, True, False),
     ("the third counter", {}, 2, TICKED, True, False),
-    ("trader not ticked for automatic counters", {}, 0, ENABLED, True, False),
     ("a flag not on the allowed list", {"flags": "ram_type_from_gen_rule, some_new_flag"}, 0, TICKED, True, False),
     ("a stock list's item (DEC-026)", {"attachment_kind": "pdf"}, 0, TICKED, True, False),
     ("a lot seller: a buyer approves (DEC-061)", {}, 0, {**TICKED, "lot_seller": "TRUE"}, True, False),
@@ -438,6 +437,19 @@ def test_a_long_text_list_is_a_lot(monkeypatch, tmp_path, items, price, kind, li
         assert own[0].lot["list_price"] == "8.5 lakh" and "lot_price_from_price_size" in rows[0].flags
 
 
+def test_auto_counters_for_every_trader_or_only_those_ticked():
+    """DEC-247 (10 Dec: "Take everyone for auto counter"): with autonomy.auto_counter.trader_column null, every
+    trader's counters may go on their own, ticked or not; with a column named, only traders ticked in it."""
+    from purchase_agent.njt.guardrails import counter_gates
+
+    s = get_settings()
+    s = s.model_copy(update={"pricing": s.pricing.model_copy(update={"rules_confirmed": True})})
+    assert not counter_gates(PASSES, 0, ENABLED, s)
+    only = s.model_copy(update={"autonomy": {**s.autonomy, "auto_counter": {**s.autonomy["auto_counter"],
+                                                                            "trader_column": "auto_counter"}}})
+    assert counter_gates(PASSES, 0, ENABLED, only) and not counter_gates(PASSES, 0, TICKED, only)
+
+
 @pytest.mark.parametrize("name, change, sent, trader, confirmed, auto", GATES, ids=[g[0] for g in GATES])
 def test_counter_gates(name, change, sent, trader, confirmed, auto):
     from purchase_agent.njt.guardrails import counter_gates
@@ -462,8 +474,12 @@ class Chat:
         s = get_settings()  # greetings off unless asked: the other tests read the wording itself (DEC-067)
         # and DEC-156's "your price is high" off unless asked: the ladder's tests read the counters themselves
         # and DEC-190's question cap and ask-once off unless asked: the asking's own tests read each round
+        # and counters go on their own only to a trader ticked auto_counter (config: everyone, DEC-247), so the tests
+        # of a counter waiting for a buyer keep one
+        auto = {**s.autonomy["auto_counter"], "trader_column": "auto_counter"}
         self.s = s.model_copy(update={"conversation": {**s.conversation, "greetings": greetings},
-                                      "autonomy": {**s.autonomy, **({} if price_high else {"price_high": "off"})},
+                                      "autonomy": {**s.autonomy, "auto_counter": auto,
+                                                   **({} if price_high else {"price_high": "off"})},
                                       "decide": {**s.decide, **({} if fewer else {"max_questions": None, "ask_once": []})}})
         self.store = Store(tmp_path / "talk.db")
         self.talk = Conversation(self.s, self.store, None)

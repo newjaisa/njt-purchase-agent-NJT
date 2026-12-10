@@ -40,7 +40,7 @@ The **Offers Log** has every offer, whatever happened to it: its outcome, status
 | `memory_notes` | Your notes, read by the agent (section 2). |
 | `memory` | What the agent remembers about the trader (their terms, what they deal in, stock, promises), written by the agent. It is locked: write in `memory_notes` instead. |
 | `lot_seller` | Ticked: every counter to them waits for your approval. |
-| `auto_counter` | Ticked: the agent's first two counters to them go without your tick when the offer is safe: their price at most 1.5 times our target, the deal at most 5 lakh, nothing assumed. Any other counter waits for your tick on Approve Replies. |
+| `auto_counter` | Not needed since 10 Dec: the agent's first two counters to every trader go without your tick when the offer is safe (their price at most 1.5 times our target, the deal at most 5 lakh, nothing assumed). A lot seller's counters, and any other, wait for your tick on Approve Replies. |
 | `language` | English or Hinglish; blank: as the trader writes. |
 | `laptop`, `desktop`, `mac`, `chromebook`, `aio` | What they deal in: the requirement lines they get. None ticked: all. The agent changes these, with a dated note, when a trader says so. |
 | `notes` | Your notes, and the agent's dated notes. |

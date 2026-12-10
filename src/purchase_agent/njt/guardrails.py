@@ -230,7 +230,7 @@ def counter_gates(record: dict, counters_sent: int, trader: dict | None, s) -> l
         out.append(f"the deal is worth ₹{value:,.0f}, more than ₹{g.get('max_value_inr'):,} goes to a buyer")
     if counters_sent + 1 > g.get("max_round", 0):
         out.append(f"it's counter {counters_sent + 1}; only the first {g.get('max_round')} go on their own")
-    if not _yes((trader or {}).get(g.get("trader_column", "auto_counter"))):
+    if (column := g.get("trader_column", "auto_counter")) and not _yes((trader or {}).get(column)):  # DEC-247: null, everyone
         out.append("this trader isn't ticked for automatic counters in the Traders tab")
     return out
 

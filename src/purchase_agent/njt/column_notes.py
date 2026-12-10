@@ -146,7 +146,7 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "agent_enabled": "Tick to let the agent talk to them. Untick to take the chat over yourself. The agent unticks it, with a dated note, when a trader says they have left the business.",
         "lot_seller": "Tick for traders who mostly sell lots: every counter to them waits for a buyer's approval.",
         "notes": "Your notes, and dated notes the agent adds (for example when a trader says they stopped dealing in something).",
-        "auto_counter": "Tick to let the agent's counters to this trader go without your approval, when the offer is otherwise safe (rules confirmed, read clearly, not too far from target, not too large). Unticked: every counter waits for you on Approve Replies.",
+        "auto_counter": "Not needed since 10 Dec: the agent's counters to every trader go without your approval when the offer is safe (read clearly, nothing assumed, their price at most 1.5 times our target, the deal at most 5 lakh, our first two counters). A lot seller's counters still wait for you on Approve Replies.",
         "language": "English or Hinglish for the agent's replies to them. Blank: the agent follows the language the trader writes in.",
         "laptop": "Tick if they deal in laptops: laptop requirements go to them. A trader with no item group ticked gets every group's requirements. The agent changes these ticks, with a dated note, when a trader says what they don't, only or also deal in.",
         "desktop": "Tick if they deal in desktops: desktop requirements go to them.",
@@ -169,8 +169,8 @@ COLUMN_NOTES: dict[str, dict[str, str]] = {
         "pilot": "Tick to let the agent reply in this group during the pilot.",
         "agent_enabled": "Tick to let the agent talk in this group. Untick to handle the group yourselves.",
         "lot_seller": "Tick if the trader mostly sells lots: every counter in the group waits for a buyer's approval.",
-        "auto_counter": "Tick to let the agent's counters in this group go without your approval, when the offer is "
-                        "otherwise safe.",
+        "auto_counter": "Not needed since 10 Dec: the agent's counters in every group go without your approval when "
+                        "the offer is safe.",
         "laptop": "Tick if the trader deals in laptops: laptop requirements go to the group. None ticked: every group's.",
         "desktop": "Tick if they deal in desktops: desktop requirements go to the group.",
         "mac": "Tick if they deal in Macs: Mac requirements go to the group.",
