@@ -346,7 +346,7 @@ GATES = [
     ("GST terms assumed", {"flags": "gst_terms_assumed_cash"}, 0, TICKED, True, False),
     ("a price read as thousands", {"flags": "price_scaled_k"}, 0, TICKED, True, False),
     ("brand from the model", {"flags": "brand_from_model"}, 0, TICKED, True, False),
-    ("far above target", {"ratio": 1.45}, 0, TICKED, True, False),
+    ("far above target", {"ratio": 1.55}, 0, TICKED, True, False),  # DEC-246: over 1.5x
     ("worth too much", {"qty": 50}, 0, TICKED, True, False),
     ("quantity not stated", {"qty": None}, 0, TICKED, True, False),
     ("the third counter", {}, 2, TICKED, True, False),

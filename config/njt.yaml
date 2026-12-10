@@ -58,7 +58,7 @@ pricing:
   sheet_dir: data/raw/pricing/legacy/ # legacy engine only: the old vendor Proposal Form (DEC-019)
   master_sheet_id: "1qsW-9WX5eOJd6_nIZJ3OUf4PRje_S7S4njLzwqTga0I"  # DEC-097 (7 Nov): NJT's master, now a Google Sheet, exported as .xlsx when edited. Was the .xlsx 1qpnwn4GmeeGnVFde1BGXE0vfeOFAOVrg
   template_sheet_id: "1rzp6QNjCjSOzONty3Rl8vv0-vulKhR3f"  # An .xlsx in NJT's Drive: read by download (Drive API), not the Sheets API
-  rules_confirmed: false              # false → every priced offer flagged pricing_rules_unconfirmed
+  rules_confirmed: true               # DEC-246 (Vishal, 10 Dec: NJT tests the agent fully on; Sikandar ticked auto_counter). false → every priced offer flagged pricing_rules_unconfirmed, and no counter goes on its own
   tolerance_pct: 5                    # DEC-024
   target_includes_gst: true           # NJT, 13 Oct: the quote includes GST
   cash_gst_factor: 1.09               # DEC-054 (NJT, 23 Oct): a cash price counts at × 1.09 against the GST-inclusive quote ("15K cash" = 16,350), so the cash target = quote ÷ 1.09. Was ÷ 1.18, the master's GST % (DEC-020)
@@ -180,8 +180,8 @@ autonomy:                             # off | suggest | approve | auto
   counter_at_target: approve          # a counter that fails any auto_counter gate: a buyer approves it
   auto_counter:                       # DEC-046: aim 80% agent / 20% human. A counter goes on its own only when every gate holds
     enabled: true                     # and never before pricing.rules_confirmed is true; never for a lot (none is countered, DEC-026, DEC-061); a lot seller's counters always wait for a buyer (DEC-061)
-    max_ratio: 1.30                   # placeholder: their price at most this x target (further off often means a misread config)
-    max_value_inr: 300000             # placeholder: their price x quantity; no quantity stated → approval
+    max_ratio: 1.5                    # DEC-246 (10 Dec; was 1.30): their price at most this x target. Above it the counter waits for a buyer's tick; over decide.max_ratio_to_counter (2.0), no counter at all (DEC-237)
+    max_value_inr: 500000             # DEC-246 (10 Dec; was 300000): their price x quantity; no quantity stated → approval. Over decide.large_lot_value_inr (also 5 lakh) an offer is a large lot: a buyer's, never countered by the agent
     max_round: 2                      # placeholder: counters 1 and 2 on their own; later rounds approved
     trader_column: auto_counter       # the Traders tab column NJT ticks for traders whose counters may go on their own
     allowed_flags:                    # any other flag on the offer stops it (a flag added later too): something was assumed, derived or unusual

@@ -71,7 +71,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 | `media.store`, `media.gdrive_folder_id`, `media.real_data_folder_id`, `lots.quotation_folder_id` | where photos, files and lot quotations are filed and linked from the sheet | `gdrive`; the Media and Quotations folders in "NJT Quotations" |
 | `llm.model` | the OpenAI model | `gpt-6.1-sol` |
 | `documents.image_enabled` | a trader's picture is read for a stock list | on |
-| `pricing.rules_confirmed` | on: counters within the agreed limits may go without a buyer's tick | off until NJT signs off the pricing rules |
+| `pricing.rules_confirmed` | on: counters within the agreed limits may go without a buyer's tick | on since 10 Dec (DEC-246) |
 | `pushes.enabled` | requirement messages: each trader at most once in 3 days, at the hour they usually write, not while a deal with them is under way, never on Sundays or bank holidays (`HANDOVER.md` section 2b) | on |
 | `memory.enabled` | the agent remembers what each trader told us and follows up on their promises (`HANDOVER.md` section 2a) | on |
 | `holidays`, `holiday_check` | Karnataka's bank holidays: the agent fetches each year's list from RBI; the list in config is the fallback | RBI's 2026 list |

@@ -95,6 +95,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 |---|---|---|
 | DEC-024 | The tolerance above target is 5%: within it an offer is Winning (`pricing.tolerance_pct`). | `config/njt.yaml` |
 | DEC-046 | The agent acts on its own where it is safe. A counter goes on its own only past every gate in `autonomy.auto_counter`. The model drafts short answers to plain questions, with no numbers (`autonomy.llm_reply`). A question only a person can answer gets a holding reply. | `config/njt.yaml`, `njt/guardrails.py` |
+| DEC-246 | Counters go on their own (`pricing.rules_confirmed` on, 10 Dec) for traders ticked `auto_counter`: our first two counters, the trader's price at most 1.5x our target (`max_ratio`, was 1.30), the deal at most 5 lakh (`max_value_inr`, was 3 lakh), nothing assumed. A counter past a limit is still drafted and goes once a buyer ticks it; over 2x target, or an offer over 100 units or 5 lakh, a buyer negotiates. | `config/njt.yaml` |
 | DEC-062 | An offer the agent can't take further goes to a person with a holding reply, never left silent. | `njt/conversation.py` |
 | DEC-063 | After our last counter, a trader still pushing goes to a person with the negotiation so far: their prices, our counters, the target and the walk-away (the steps: DEC-083, DEC-086). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-071 | Turning down NJT's price ("not possible" after our counter) is a push on price, never a decline: the offer stays open. | `njt/conversation.py`, `config/njt.yaml` |
