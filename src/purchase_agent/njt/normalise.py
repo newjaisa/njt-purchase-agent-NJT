@@ -22,8 +22,9 @@ _NUMBER = r"(\d+(?:\.\d+)?)"
 _LAKH = re.compile(rf"{_NUMBER}\s*(?:lakhs?|lacs?|l)\b")
 _THOUSAND = re.compile(rf"{_NUMBER}\s*k\b")
 _PLAIN = re.compile(_NUMBER)
-# digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051); "14---/--", "????/??": an open quote (DEC-213)
-_HIDDEN = re.compile(r"\d[?x*]|[?x*]\d|\d-{2,}|\?{2,}")
+# digits masked or unreadable: "55???", "59xxx", "1xxxxx" (DEC-051); "14---/--", "????/??": an open quote (DEC-213);
+# "_ _000", "1__00" (10 Dec: read as a price of 0)
+_HIDDEN = re.compile(r"\d[?x*_]|[?x*_]\d|\d-{2,}|\?{2,}|_\s*_")
 _LETTER_O = re.compile(r"(?<=\d)o|o(?=\d)")  # "25,45O": a letter O typed for a zero
 A_PLUS = re.compile(r"(?<![a-z])a\s*\+{1,3}", re.IGNORECASE)  # "A+", "A++ condition", "A+++ class" (DEC-139)
 PER_PIECE_IN_BAND = "per_piece_assumed_in_band"  # DEC-137: a price between the two sizes, read per piece
@@ -47,7 +48,7 @@ def parse_price(text: str, k_threshold: int) -> tuple[float | None, list[str]]:
     s = text.lower().replace(",", "").replace("₹", " ").replace("rs.", " ").replace("/-", " ")
     if "mrp" in s:
         return None, ["price_is_mrp"]
-    if _HIDDEN.search(s):
+    if _HIDDEN.search(s) or (re.search(r"\d", s) and not re.search(r"[1-9]", s)):  # "000": no price is 0
         return None, ["price_hidden"]
     flags = []
     if _LETTER_O.search(s):

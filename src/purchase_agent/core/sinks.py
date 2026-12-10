@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import functools
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -92,11 +92,14 @@ class GoogleSheet:
     deleted is looked up afresh. header_row: the row holding each tab's column names; rows above it hold a note
     saying what the tab is for (prepare writes it); rows below it hold the data."""
 
-    def __init__(self, sheet_id: str, key_path: Path, header_row: int = 1, timeout: float | None = 15) -> None:
+    def __init__(self, sheet_id: str, key_path: Path, header_row: int = 1, timeout: float | None = 15,
+                 newest_first: Mapping[str, str] | None = None) -> None:
         client = gspread.service_account(filename=str(key_path))
         client.set_timeout(timeout)  # a call that stalls fails instead of holding the pass (26 Oct: one held it ~26 s)
         self.book = client.open_by_key(sheet_id)
         self.h = header_row
+        # tabs whose new rows go on top, under the header, newest first; each with the column that dates a row
+        self.newest = dict(newest_first or {})
         self._tabs: dict[str, gspread.Worksheet] = {}
         self._ensured: set[str] = set()
         self._locked: set[tuple[str, str]] = set()
@@ -401,9 +404,57 @@ class GoogleSheet:
                 new.append(cells + [_cell(row.get(c)) for c in buyer_columns])
         if updates:
             ws.batch_update(updates)
-        if new:  # written below the last row; the API's own append can overwrite the header
+        when = self.newest.get(tab)
+        if new and when in header and any(row and row[0] for row in values[h:]):
+            self._on_top(ws, sorted(new, key=lambda cells: str(cells[header.index(when)]))[::-1])
+        elif new:  # written below the last row; the API's own append can overwrite the header
+            if when in header:  # a tab with no rows yet: newest first all the same
+                new = sorted(new, key=lambda cells: str(cells[header.index(when)]))[::-1]
             start = _next_row(values)
             if (end := start + len(new) - 1) > ws.row_count:
                 ws.add_rows(end - ws.row_count)
             ws.update(new, f"A{start}")
         return Upserted(len(updates), len(new), set(at))
+
+    def _on_top(self, ws: gspread.Worksheet, rows: list[list]) -> None:
+        """Rows put right under the header (10 Dec: buyers read newest first): as many empty rows inserted there,
+        their look plain (Sheets would copy the row below's: a colour a buyer gave it), then written. Tick boxes stay:
+        a column's rule covers rows inserted inside it."""
+        span = {"sheetId": ws.id, "startIndex": self.h, "endIndex": self.h + len(rows)}
+        self.book.batch_update({"requests": [
+            {"insertDimension": {"range": {**span, "dimension": "ROWS"}, "inheritFromBefore": False}},
+            {"repeatCell": {"range": {"sheetId": ws.id, "startRowIndex": self.h, "endRowIndex": self.h + len(rows)},
+                            "cell": {}, "fields": "userEnteredFormat"}}]})
+        ws._properties["gridProperties"]["rowCount"] += len(rows)  # kept true: add_rows resizes from it
+        ws.update(rows, f"A{self.h + 1}")
+
+    @_sheet_call
+    def newest_on_top(self, tab: str) -> bool:
+        """A tab of self.newest whose rows run oldest first, turned round once, in one request: a numbered column added
+        at its end, its rows sorted on it from the highest, the column removed. Whole rows move, buyers' ticks and
+        notes with them; rows keep their order of arrival, the last on top. False when already newest first (its first
+        row's date after its last's), or the tab is missing or short. Nothing may write to the tab meanwhile."""
+        try:
+            ws = self._ws(tab)
+        except gspread.WorksheetNotFound:
+            return False
+        values, h = ws.get_all_values(), self.h
+        if len(values) <= h + 1 or self.newest.get(tab) not in values[h - 1]:
+            return False
+        at = values[h - 1].index(self.newest[tab])
+        keyed = [n for n, row in enumerate(values[h:], start=h) if row and row[0]]  # 0-based rows with a row key
+        if len(keyed) < 2 or not (values[keyed[0]][at] < values[keyed[-1]][at]):
+            return False
+        end, cols = keyed[-1] + 1, ws.col_count  # empty rows below the last keyed one stay below
+        number = {"sheetId": ws.id, "startRowIndex": h, "endRowIndex": end, "startColumnIndex": cols,
+                  "endColumnIndex": cols + 1}
+        self.book.batch_update({"requests": [
+            {"appendDimension": {"sheetId": ws.id, "dimension": "COLUMNS", "length": 1}},
+            {"updateCells": {"range": number, "fields": "userEnteredValue", "rows": [
+                {"values": [{"userEnteredValue": {"numberValue": n}}]} for n in range(1, end - h + 1)]}},
+            {"sortRange": {"range": {"sheetId": ws.id, "startRowIndex": h, "endRowIndex": end, "startColumnIndex": 0,
+                                     "endColumnIndex": cols + 1},
+                           "sortSpecs": [{"dimensionIndex": cols, "sortOrder": "DESCENDING"}]}},
+            {"deleteDimension": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": cols,
+                                           "endIndex": cols + 1}}}]})
+        return True

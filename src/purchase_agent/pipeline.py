@@ -28,7 +28,7 @@ from purchase_agent.core.whatsapp_export import chat_files, parse_file
 from purchase_agent.njt import sources
 from purchase_agent.njt import lot_workbook, lots, replies, specs
 from purchase_agent.njt.vocabulary import brand_from_lot_model, canonical_brand, gen_from_processor_number
-from purchase_agent.njt.decide import TABS, Rules, decide, far_off, route
+from purchase_agent.njt.decide import BAREBONE, NEWEST_FIRST, TABS, Rules, decide, far_off, route
 from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
                                         FileLayout, extract, extract_document, guess_models, read_layout)
@@ -368,8 +368,9 @@ class Pipeline:
     def _barebones(self, m: Message, records: list[Record]) -> list[Record]:
         """2G (DEC-241; 8-9 Dec: a trader offering units without processor was asked processor, RAM and storage over
         three messages): an item the trader calls a barebone or without processor (decide.barebone_words, in its own
-        line, or anywhere in a message offering one item) is flagged barebone_stated: a buyer prices it at once,
-        with no question first. Never a stock list's or a lot's rows: their quotation prices them."""
+        line, or anywhere in a message offering one item) is flagged barebone_stated: a buyer prices it, once the
+        trader has given the deal terms (DEC-244), never asked what the item is. Never a stock list's or a lot's
+        rows: their quotation prices them."""
         words = self.s.decide.get("barebone_words") or []
         said = re.compile("|".join(rf"(?<![a-z]){_spaced(w)}(?![a-z])" for w in words), re.I) if words else None
         items = [r for r in records if r.item_index is not None and not r.lot_id and not r.attachment_kind
@@ -379,12 +380,17 @@ class Pipeline:
         out = []
         for r in records:
             text = (m.text or "") if len(items) == 1 else ((r.extracted or {}).get("raw_span") or "")
-            if r in items and said.search(text):
-                r = r.model_copy(update={"flags": ", ".join(dict.fromkeys([*_split(r.flags), "barebone_stated"])),
-                                         "reason": "; ".join(filter(None, [r.reason, "the trader says it is a barebone or "
-                                                                        "without processor: a buyer prices it"]))})
-            out.append(r)
+            out.append(self._barebone(r) if r in items and said.search(text) else r)
         return out
+
+    def _barebone(self, r: Record) -> Record:
+        """A barebone in the trader's words (DEC-241): flagged, and missing only the deal terms (DEC-244: the rate,
+        grade and working, GST), so those are all the agent asks; with none missing, a buyer prices it."""
+        reason = "the trader says it is a barebone or without processor: a buyer prices it"
+        return r.model_copy(update={
+            "flags": ", ".join(dict.fromkeys([*_split(r.flags), BAREBONE])),
+            "missing": ", ".join(f for f in _split(r.missing) if f in self.rules.deal_terms),
+            "reason": r.reason if reason in (r.reason or "") else "; ".join(filter(None, [r.reason, reason]))})
 
     def decided(self, r: Record, usable_text: bool = False) -> Record:
         d = decide(r.status, rules=self.rules, flags=_split(r.flags), missing=_split(r.missing), ratio=r.ratio,
@@ -843,8 +849,8 @@ class Pipeline:
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
         asked = MODEL_NOT_GIVEN in _split(before_flags)  # DEC-210: asked once already
-        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions,
-                                     model_asked=asked), True)
+        rec = self.item(m, r["record_id"].removeprefix(m.message_id), ExtractedItem(**item), versions, model_asked=asked)
+        rec = self.decided(self._barebone(rec) if BAREBONE in _split(before_flags) else rec, True)  # DEC-244: stays one
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), "details_carried_over",
                                                                                      *kept, *filled,
                                                                                      MODEL_NOT_GIVEN if asked else "",
@@ -878,7 +884,8 @@ class Pipeline:
                         asks=r.get("asks") or [])
         item = ExtractedItem(**{**before, **update})
         flags = [*_kept_from_memory(r.get("flags"), before, {**before, **update}), *flags]
-        rec = self.decided(self.item(m, r["record_id"].removeprefix(m.message_id), item, versions, model_asked=asked), True)
+        rec = self.item(m, r["record_id"].removeprefix(m.message_id), item, versions, model_asked=asked)
+        rec = self.decided(self._barebone(rec) if BAREBONE in _split(r.get("flags")) else rec, True)  # DEC-244
         return rec.model_copy(update={"flags": ", ".join(dict.fromkeys(filter(None, [*_split(rec.flags), *flags])))})
 
     def _model_screen(self, brand: str | None, model: str | None, fetch: bool = False, line: int | None = None) -> float | None:
@@ -1245,7 +1252,8 @@ def _output_sheet(settings: Settings, chats: list[Path]) -> GoogleSheet:
     key = get_secrets().google_sa_json
     if not key:
         raise SystemExit("--to-sheet: GOOGLE_SA_JSON is not set in .env")
-    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key, out.get("header_row", 1))
+    return GoogleSheet(out["google_sheet_id"], Path(key) if Path(key).is_absolute() else ROOT / key, out.get("header_row", 1),
+                       newest_first=NEWEST_FIRST)
 
 
 def main() -> None:

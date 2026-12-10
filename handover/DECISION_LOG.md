@@ -57,6 +57,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-192 | A reply to our requirement list ("1. … @18000", "Offer 1") is that requirement's offer, its device, brand and model taken from our line. | `njt/conversation.py`, `njt/pushes.py` |
 | DEC-211 | An answer changes only the specs its own message says; an item said again with no model or price within `conversation.restated_item_minutes` is its offer; "already shared with your team" is noted and goes to a person; a watchdog on Meta's webhooks warns on the Control tab (`watchdog.*`). | `njt/conversation.py`, `pipeline.py` |
 | DEC-242 | Approve Replies rows that are done (Sent, Cancelled, Expired, Not delivered) move to the Past Replies tab a day after they were made (`outputs.past_replies_after_hours`), checked hourly; rows waiting, held, failed or unconfirmed stay. | `jobs.py`, `core/sinks.py`, `core/store.py` |
+| DEC-245 | The logs (Offers Log, Winning, Lost, Escalations, Lots, Approve Replies, Past Replies, Trader Questions, Pushes) show the newest row on top: new rows go under the header; `--setup-sheet` turns a tab still oldest first round once (run it with the agent stopped). Traders, FAQ, Control, Autonomy and PO Tracking are unchanged. | `core/sinks.py`, `njt/decide.py`, `jobs.py` |
 | DEC-230 | Options that share words count as written in the message ("Latitude 7470 | 7480" holds "Latitude 7480"), so they aren't flagged as taken from the chat's history. | `pipeline.py` |
 
 ## Questions to traders
@@ -108,7 +109,8 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-156 | A price above our band first hears "Your price is high sir, please share your best price.", once per offer, before any counter (`autonomy.price_high`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-180 | A large lot's facts are asked once, never what any of its messages gave. | `njt/conversation.py`, `njt/lots.py` |
 | DEC-188 | A large lot goes to a buyer at once; its one message asks for photos and the QC list with the facts it lacks. | `njt/decide.py`, `njt/conversation.py` |
-| DEC-241 | An item the trader calls a barebone or without processor (`decide.barebone_words`, in its own line, or in a message offering one item) goes to a buyer at once with "Noted sir, will check and get back to you": no processor, RAM or storage questions, no counter. | `pipeline.py`, `njt/decide.py`, `config/njt.yaml` |
+| DEC-241 | An item the trader calls a barebone or without processor (`decide.barebone_words`, in its own line, or in a message offering one item) goes to a buyer with "Noted sir, will check and get back to you": no processor, RAM or storage questions, no counter (since DEC-244: once the deal terms are given). | `pipeline.py`, `njt/decide.py`, `config/njt.yaml` |
+| DEC-244 | A barebone in the trader's words (DEC-241) is first asked the deal terms it lacks (the rate, grade and working, GST, quantity), never what the item is, and goes to a buyer once they are given; the agent never names its own price for one. | `njt/decide.py`, `pipeline.py`, `njt/conversation.py` |
 | DEC-237 | No counter, and no Winning, on a target at the pricing sheet's lowest price (`target_at_floor`: a desktop with no RAM and no disk lands there), nor when the trader's price is over `decide.max_ratio_to_counter` (2) times the target: Escalations, a buyer prices it. | `njt/decide.py`, `pipeline.py` |
 
 ## Fixed replies

@@ -44,7 +44,7 @@ RULES = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000)
     ("priced", {"ratio": 1.0504}, "above_band", OFFERS_LOG),  # rule 12: just past the edge, unrounded
     ("priced", {"ratio": 11.0, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # DEC-237: the sheet's floor
     ("priced", {"ratio": 0.9, "flags": ["target_at_floor"]}, "needs_human", ESCALATIONS),  # never Winning on it either
-    ("incomplete", {"missing": ["cpu_gen"], "flags": ["barebone_stated"]}, "needs_human", ESCALATIONS),  # DEC-241: no question
+    ("incomplete", {"missing": ["cpu_gen"], "flags": ["barebone_stated"]}, "needs_human", ESCALATIONS),  # DEC-241: what it is, never asked
     ("priced", {}, "needs_human", ESCALATIONS),  # priced, but no price to compare
     ("a_new_status", {}, "needs_human", ESCALATIONS),  # never dropped
 ])
@@ -75,7 +75,9 @@ def test_a_price_far_above_target_gets_no_counter():
 def test_a_barebone_in_the_traders_words_goes_to_a_buyer(monkeypatch):
     """DEC-241 (9 Dec: units offered "without processor" were asked processor, RAM and storage over three messages):
     an item its line calls a barebone or without processor (decide.barebone_words; any line of a message offering
-    one item) goes to a buyer, never a question; the other items of the message as before. Invented messages."""
+    one item) goes to a buyer, never asked what it is; the other items of the message as before. DEC-244 (10 Dec: a
+    barebone with no price went to a buyer unasked): its deal terms are asked first, and the answer keeps it a
+    barebone, to a buyer. Invented messages."""
     from types import SimpleNamespace
 
     from purchase_agent import pipeline
@@ -108,6 +110,19 @@ def test_a_barebone_in_the_traders_words_goes_to_a_buyer(monkeypatch):
     assert "barebone_stated" not in both[2].flags and both[2].outcome != "needs_human", both[2]
     one = read("Dell 7050 micro i5 30 pcs 6k\nall barebones, no RAM no SSD", [items[1]])  # one item: the whole message
     assert "barebone_stated" in one[2].flags and one[2].outcome == "needs_human", one[2]
+    unpriced = {**base, "item_index": 1, "brand": "HP", "model_raw": "840 G6", "device_type": "laptop", "qty": None,
+                "unit_price_inr": None, "price_text": None, "price_kind": "unknown", "raw_span": "HP 840 G6 i5 8th no ram no ssd"}
+    asked = read("HP 840 G6 i5 8th gen\nno RAM no SSD", [ExtractedItem(**unpriced)])[1]
+    assert (asked.outcome, asked.tab) == ("incomplete", OFFERS_LOG) and "barebone_stated" in asked.flags, asked
+    assert set(asked.missing.split(", ")) == {"price"}, asked.missing  # never its processor, RAM, storage or screen
+    m = Message(message_id="a1", source="live", chat_id="919800000000", chat_name="t", sender="t", sender_role="trader",
+                direction="inbound", sent_at="2026-12-09T11:05:00+05:30", text="14800", msg_type="text")
+    answer = {"record_id": "a1-1", "intent": "details_answer", "extracted": {**{f: None for f in ExtractedItem.model_fields},
+              "item_index": 1, "references_previous": True, "raw_span": "14800", "llm_confidence": "high", "price_text": "14800", "unit_price_inr": 14800, "price_kind": "per_unit"}}
+    priced = pipe.carried(m, answer, asked.extracted, asked.flags)
+    assert (priced.outcome, priced.tab) == ("needs_human", ESCALATIONS) and "barebone_stated" in priced.flags, priced
+    rules = Rules(tolerance_pct=5, large_lot_qty=100, large_lot_value_inr=500_000, deal_terms=frozenset({"price"}))
+    assert decide("incomplete", rules=rules, missing=["price"], flags=["barebone_stated"]) == ("incomplete", OFFERS_LOG)
 
 
 @pytest.mark.parametrize("first, outcome", [(True, "large_lot"), (False, "incomplete")])
@@ -393,6 +408,7 @@ def test_demand_match(offer, result, rows, flags):
     ("55???", None, "price_hidden"), ("59XXX", None, "price_hidden"), ("₹18,XXX/-", None, "price_hidden"),
     ("1XXXXX", None, "price_hidden"), ("4?750", None, "price_hidden"),  # never a number read in: asked (DEC-051)
     ("1???/??", None, "price_hidden"), ("14---/--", None, "price_hidden"), ("????/??", None, "price_hidden"),  # DEC-213
+    ("_ _000", None, "price_hidden"), ("1__00", None, "price_hidden"), ("000", None, "price_hidden"),  # never a price of 0
     ("MRP 199900", None, "price_is_mrp"),
     ("25,45O", 25_450, "price_letter_o"),
 ])

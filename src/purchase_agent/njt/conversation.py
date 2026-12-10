@@ -66,7 +66,7 @@ from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, holidays, lots, memory, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.vocabulary import MODEL_FAMILIES, CpuTier
-from purchase_agent.njt.decide import ESCALATIONS, LOST, OFFERS_LOG, WINNING
+from purchase_agent.njt.decide import BAREBONE, ESCALATIONS, LOST, OFFERS_LOG, WINNING, deal_terms
 
 OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSED = (
     "open", "winning_pending_confirmation", "lost", "escalated", "human_handling", "superseded", "closed")
@@ -468,6 +468,7 @@ class Conversation:
         self.order = [f.removesuffix("_raw") for f in ask_order if f in replies.QUESTIONS or f.removesuffix("_raw") in replies.CHECKS]
         # DEC-154: the deal-breakers, asked before the rest; with them, what the item is when the offer names no model
         self.first = set(s.decide.get("ask_first") or [])
+        self.deal = set(deal_terms(s))  # DEC-244: all a barebone is asked
         self.unnamed = set(s.decide.get("ask_first_unnamed") or [])
 
     def _count(self, what: str) -> None:
@@ -1606,7 +1607,7 @@ class Conversation:
         if not self.s.conversation.get("finish_flow") or o["state"].get("after"):  # only a person can price it
             return None
         lacking = set().union(*(_lacking(o["record"], k) for k in ended))
-        price = "price" in lacking and self._price_first() != "off"
+        price = "price" in lacking and self._price_first() != "off" and BAREBONE not in _flags(o["record"])  # DEC-244
         fill = sorted(p for p in lacking if p in (self.s.decide.get("assume_after_asks") or {}))
         if lacking - set(fill) - ({"price"} if price else set()):
             return None
@@ -1640,7 +1641,8 @@ class Conversation:
         """DEC-117: an open offer the agent prices first: only the trader's price missing, a target, not a lot."""
         r = o["record"]
         return bool(o["state"].get("price_first") and o["status"] == OPEN and r.get("outcome") == "incomplete"
-                    and _missing(r) == {"price"} and r.get("target_inr") and not self._lot(o))
+                    and _missing(r) == {"price"} and r.get("target_inr") and not self._lot(o)
+                    and BAREBONE not in _flags(r))  # DEC-244: a buyer prices a barebone
 
     def _escalate(self, o: dict, outcome: str, reason: str) -> None:
         self._record(o, outcome=outcome, tab=ESCALATIONS, reason=reason)
@@ -1873,7 +1875,7 @@ class Conversation:
         if self._price_first() == "off":
             return []
         return [o for o in self.store.offers(chat, (OPEN,)) if "price" in _missing(o["record"]) and not self._lot(o)
-                and (not about or o["thread_id"] == about)]
+                and BAREBONE not in _flags(o["record"]) and (not about or o["thread_id"] == about)]
 
     def _replying(self, a: dict, reply_id: str, what: str) -> None:
         self.store.update_ask(a["ask_id"], status="replying", reply_id=reply_id, action=what)
@@ -2318,6 +2320,8 @@ class Conversation:
         if ((getattr(self.s, "specs", None) or {}).get("recheck", True) and "spec" not in asked
                 and (r.get("spec_check") or {}).get("status") == "mismatch"):
             keys.insert(0, "spec")  # DEC-095: the trader rechecks first, before any counter or recap; once
+        if BAREBONE in _flags(r):  # DEC-244: the deal terms only (no checks, no spec recheck): a buyer prices it
+            keys = [k for k in keys if set(k.split("+")) & self.deal]
         return keys if whole else self._first_round(o, keys)
 
     def _first_round(self, o: dict, keys: list[str]) -> list[str]:

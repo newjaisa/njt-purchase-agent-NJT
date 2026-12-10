@@ -79,7 +79,7 @@ The settings file holds every rule and switch; each setting's comment says what 
 
 ## 5. First start
 
-1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up.
+1. **The sheet.** For a new, empty sheet, run `uv run python -m purchase_agent.jobs --setup-sheet <sheet id>`. This creates every tab, its note and its headers. The existing "NJT Purchase Agent" sheet is already set up. Run it with the agent stopped: on a sheet whose logs still run oldest first, it turns their rows round, newest on top (DEC-245).
 2. **Start the agent:** `sudo systemctl start njt-purchase-agent`. `data/logs/serve.log` shows `logging to <full path>`, `serving: provider meta …`, then a line every few seconds. Follow it with `tail -f data/logs/serve.log`. Run only one copy: a second one can't take the port and stops at once.
 3. **Meta's webhook:** in the app's dashboard (WhatsApp > Configuration), set the callback URL `https://13-203-52-185.sslip.io/purchase-agent/webhooks/meta` and the verify token (the value of `META_VERIFY_TOKEN`). Meta checks it at once: the log shows `webhook meta verification: answered`. Then subscribe the fields `messages`, `smb_message_echoes` (a buyer's reply from the Business app) and `account_update`. Check it with `uv run python -m purchase_agent.webhook.subscriptions show`: the app's URL, its fields (it names any that are missing) and where Meta sends the number's webhooks.
 4. **A test.** Tick a test phone as `agent_enabled` and `pilot` on the Traders tab. Send an offer from it to the purchase number. Within about 10 seconds:

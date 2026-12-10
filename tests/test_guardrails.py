@@ -1790,6 +1790,24 @@ def test_after_two_asks_the_agent_assumes_and_names_its_price_first(tmp_path):
     assert not problems(msg(text, walk_aways={LABEL: 16800.0}), ctx()), text
 
 
+def test_a_barebone_is_asked_its_deal_terms_and_never_gets_our_price(tmp_path):
+    """DEC-244 (10 Dec: a barebone with no price went to a buyer unasked): a barebone in the trader's words is asked
+    its deal terms only, no Grade A checks; its price, never given, is never named by the agent (DEC-117 doesn't
+    apply): a buyer prices it. Invented messages."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th no ram no ssd 20 pcs grade a cash",
+           [item(outcome="incomplete", missing="price", their_price_inr=None, ratio=None, target_inr=16000.0,
+                 condition="grade_a", flags="barebone_stated")])
+    [ask] = [r for r in c.step(2) if r["action"] == "ask_missing"]
+    assert ask["text"] == "What's your rate?", ask["text"]  # no Grade A check with it
+    c.talk._save(c.offer(), waiting="ask", field="price", asked=["price"], ask_times={"price": 2},
+                 since=(c.start + timedelta(minutes=1)).isoformat())
+    c.says("reply", 3, "rate you tell")  # their price never comes; they ask for ours
+    out = c.step(5)
+    assert not [r for r in out if r["action"] == "counter_at_target"], [(r["action"], r["text"]) for r in out]
+    assert c.offer()["status"] != "open", c.offer()["status"]  # a buyer's
+
+
 def test_a_masked_price_is_an_open_quote_asked_once(tmp_path):
     """DEC-213 (NJT, 29 Nov: "1???/??", "14---/--", "????/??" mean the price is open, "bhav khula hai": ask for the
     exact best price for closing; the 19 Nov chat: asked twice, the trader felt unread): the price question for a

@@ -59,7 +59,7 @@ from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, FAQ_COLUMNS, FAQ_TAB, WINNING, GROUP_UNLISTED, LOTS,
-                                       NEEDS_REPLY, NOTES,
+                                       NEEDS_REPLY, NEWEST_FIRST, NOTES,
                                        PAST_REPLIES, PAST_STATUSES, PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
 from purchase_agent.njt.extract import (draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_note_facts,
@@ -810,7 +810,8 @@ def output_sheet(s: Settings) -> GoogleSheet | None:
         raise SystemExit("GOOGLE_SA_JSON isn't set in .env (or run with --no-sheet)")
     path = Path(key) if Path(key).is_absolute() else ROOT / key
     if (out["google_sheet_id"], str(path)) not in _SHEETS:
-        _SHEETS[(out["google_sheet_id"], str(path))] = GoogleSheet(out["google_sheet_id"], path, out.get("header_row", 1))
+        _SHEETS[(out["google_sheet_id"], str(path))] = GoogleSheet(out["google_sheet_id"], path, out.get("header_row", 1),
+                                                                   newest_first=NEWEST_FIRST)
     return _SHEETS[(out["google_sheet_id"], str(path))]
 
 
@@ -1030,7 +1031,8 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
     """An output spreadsheet, every tab the agent uses in the order buyers read them (outputs.tabs), before the
     first write: a note on top saying what the tab is for, headers, row keys hidden, checkboxes, and the Control row
     with sending off (a person turns it on). Tabs with an older name are renamed first, their rows kept (26 Oct).
-    Run again on a set-up sheet, it changes only what is missing."""
+    Run again on a set-up sheet, it changes only what is missing. The logs (NEWEST_FIRST) still oldest first are
+    turned round to newest on top (DEC-245): run it with the agent stopped."""
     done = [f"renamed {old} to {new}" for old, new in RENAMED.items() if sheet.rename(old, new)]
     tabs = [*((t.name, (*t.columns, *t.buyer_columns), True, ("resolved",) if t.name == "Escalations" else ())
               for t in TABS),
@@ -1046,6 +1048,7 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
             (CONTROL.name, (*CONTROL.columns, *CONTROL.buyer_columns), True, ("sending_enabled",))]
     dropdowns = {"Traders": TRADER_DROPDOWNS, TRADER_GROUPS_TAB: TRADER_DROPDOWNS}
     done += sheet.prepare([(*t, NOTES.get(t[0], ""), dropdowns.get(t[0], {}), COLUMN_NOTES.get(t[0], {})) for t in tabs])
+    done += [f"{tab}: rows turned round, newest on top" for tab in NEWEST_FIRST if sheet.newest_on_top(tab)]  # DEC-245
     if not sheet.rows(CONTROL.name):
         sheet.upsert(CONTROL.name, [{"control": "agent", "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
         done.append("Control row added, sending off")
@@ -1407,7 +1410,7 @@ def main() -> None:
         if not key:
             raise SystemExit("GOOGLE_SA_JSON isn't set in .env")
         sheet = GoogleSheet(args.setup_sheet, Path(key) if Path(key).is_absolute() else ROOT / key,
-                            get_settings().outputs.get("header_row", 1))
+                            get_settings().outputs.get("header_row", 1), newest_first=NEWEST_FIRST)
         print("\n".join(setup_sheet(sheet)) or "every tab was already there")
         return
     if not args.once:

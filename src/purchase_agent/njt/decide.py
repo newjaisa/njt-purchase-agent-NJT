@@ -15,8 +15,9 @@ from purchase_agent.njt.specs import words as specs_words
 
 OFFERS_LOG, WINNING, LOST, ESCALATIONS, LOTS = "Offers Log", "Winning", "Lost", "Escalations", "Lots"
 DOCUMENTS = {"pdf", "spreadsheet"}  # stock lists: one the agent didn't read (switched off, file missing) goes to a buyer
+BAREBONE = "barebone_stated"  # DEC-241: a barebone or without processor, in the trader's words: a buyer prices it
 VALIDATION = {"llm_low_confidence", "price_out_of_range",  # rule 3: flags that send an item to a human
-              "barebone_stated"}  # DEC-241: a barebone or without processor, in the trader's words: a buyer prices it
+              BAREBONE}
 # A stock list that couldn't be read into items (spec §13): a buyer opens the file
 DOCUMENT_PROBLEMS = {"pdf_no_items", "spreadsheet_no_items", "document_too_large", "document_unreadable"}
 
@@ -28,11 +29,19 @@ class Rules:
     large_lot_value_inr: float
     large_first: bool = False  # DEC-188: decide.large_lot_first facts: a large lot before any question (rule 7)
     max_ratio: float | None = None  # DEC-237: decide.max_ratio_to_counter: a price this far above target, a person
+    deal_terms: frozenset[str] = frozenset()  # DEC-244: what a barebone is asked before a buyer prices it
 
     @classmethod
     def from_settings(cls, s) -> Rules:
         return cls(s.pricing.tolerance_pct, s.decide["large_lot_qty"], s.decide["large_lot_value_inr"],
-                   (s.decide.get("large_lot_first") or "collect") == "facts", s.decide.get("max_ratio_to_counter"))
+                   (s.decide.get("large_lot_first") or "collect") == "facts", s.decide.get("max_ratio_to_counter"),
+                   deal_terms(s))
+
+
+def deal_terms(s) -> frozenset[str]:
+    """DEC-244: the deal terms a barebone is asked (DEC-154's deal-breakers, decide.ask_first: the rate, grade and
+    working, GST, quantity), never what the item is: a buyer prices it from them."""
+    return frozenset(s.decide.get("ask_first") or ()) - {"which_model"}
 
 
 class Decision(NamedTuple):
@@ -79,8 +88,11 @@ def decide(status: str, *, rules: Rules, flags=(), missing=(), ratio: float | No
         return Decision("needs_human", ESCALATIONS)
     if status in ("not_an_offer", "deleted"):  # rule 2: a deleted message has nothing to act on
         return Decision("not_an_offer", OFFERS_LOG)
-    if status in ("needs_human", "grade_b") or VALIDATION & set(flags):  # rule 3; Grade B (DEC-023)
+    if status in ("needs_human", "grade_b") or (VALIDATION - {BAREBONE}) & set(flags):  # rule 3; Grade B (DEC-023)
         return Decision("needs_human", ESCALATIONS)
+    if BAREBONE in flags:  # rule 3 too, once the trader has given the deal terms (DEC-244): then a buyer prices it
+        return Decision("incomplete" if set(missing) & rules.deal_terms else "needs_human",
+                        OFFERS_LOG if set(missing) & rules.deal_terms else ESCALATIONS)
     if status == "old_generation":  # DEC-201, DEC-210: a single i3 of 5th gen or older: NJT doesn't buy it
         return Decision("not_bought", OFFERS_LOG)
     if status == "ask_njt":  # rule 4
@@ -219,6 +231,11 @@ TRADER_GROUPS = ("group_name", "group_id", "trader", "trader_numbers", "invite_l
 TRADER_GROUP_TICKS = ("opted_in", "pilot", "agent_enabled", "lot_seller", "auto_counter", *ITEM_GROUPS)
 PUSHES = Tab("Pushes", ("push_id", "date", "trader", "trader_phone", "requirements", "template", "category", "status",
                         "detail", "follow_up", "replied", "delivery", "cost_inr", "channel"))  # new columns go last (sheets extend)
+# DEC-245 (10 Dec: "new logs/offers/entries should be at top"): the logs, newest row on top, each with the column
+# that dates a row; lists people keep (Traders, FAQ, Trader Groups) and the agent's own tables stay as they are
+NEWEST_FIRST = {OFFERS_LOG: "received_at", WINNING: "date", LOST: "date", ESCALATIONS: "date", LOTS: "date",
+                PENDING_REPLIES.name: "created", PAST_REPLIES.name: "created", NEEDS_REPLY.name: "date",
+                PUSHES.name: "date"}
 
 GROUP_UNLISTED = "group_member_unlisted"  # DEC-130: a group member on neither list of the group's row
 _NEXT_STEP = {

@@ -8,7 +8,7 @@ You work in two places: the sheet, and the WhatsApp Business app on the purchase
 
 ## 1. Every day
 
-Check these tabs a few times a day, in this order:
+Check these tabs a few times a day, in this order. In each, the newest row is on top.
 
 | Tab | What is there | What you do |
 |---|---|---|
