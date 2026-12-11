@@ -186,7 +186,8 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | Decision | Rule | Where |
 |---|---|---|
 | DEC-099 | Which buyer messages take a chat over is a switch, `conversation.echo_takeover_hours`: null since DEC-184, so every one does. | `njt/conversation.py`, `config/njt.yaml` |
-| DEC-159 | A buyer's message from the WhatsApp Business app pauses the agent in that chat for 1 hour (`guardrails.takeover_pause_hours`). | `config/njt.yaml` |
+| DEC-159 | A buyer's message from the WhatsApp Business app pauses the agent in that chat (`guardrails.takeover_pause_hours`): 1 hour, 30 minutes since DEC-248. | `config/njt.yaml` |
+| DEC-248 | The pause after a buyer's message is 30 minutes (was 1 hour). The trader's open offers stay the buyer's after it, and a new offer within 3 hours of the buyer's message is still theirs (DEC-185). | `config/njt.yaml` |
 | DEC-184 | Every buyer message from the app pauses the agent (`conversation.echo_takeover_hours: null`). | `config/njt.yaml`, `njt/conversation.py` |
 | DEC-185 | A chat a buyer is handling stays theirs for 3 hours after their last message: a new offer then is the buyer's, with no question from the agent (`guardrails.buyer_active_hours`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-186 | Words about a call that happened send the offers discussed to a person. | `njt/replies.py` |

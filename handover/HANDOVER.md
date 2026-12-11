@@ -198,7 +198,7 @@ Secrets (OpenAI, Meta's token and app secret, the webhook verify token, Google, 
 ## 6. Rules that never change
 
 These are enforced in code and covered by tests:
-- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (every buyer message from the WhatsApp Business app pauses the agent in that chat for 1 hour, DEC-159, DEC-184; `conversation.echo_takeover_hours` set to a number would limit that to chats the trader wrote in within that many hours).
+- **Sending is locked down:** only with `live_sending` on, only to traders with `agent_enabled`, never while the kill switch is off or a buyer has taken over the chat (every buyer message from the WhatsApp Business app pauses the agent in that chat for 30 minutes, DEC-159, DEC-184, DEC-248; `conversation.echo_takeover_hours` set to a number would limit that to chats the trader wrote in within that many hours).
 - **Never commits NJT:** no message may accept, order, pay or promise delivery; banned phrases are blocked (`guardrails.banned_phrases`), and every fixed message text is tested against them.
 - **Prices come from code, never from the model:** a message with a price must be a counter, a recap or a lot's offer, say "subject to confirmation", and stay at or below the walk-away. A lot's price goes only as the offer a buyer approved, never above the drafted amount.
 - **Coverage is 100%:** every trader message gets a record; every offer item gets a row with an outcome; a lot is one offer, its units in its quotation.

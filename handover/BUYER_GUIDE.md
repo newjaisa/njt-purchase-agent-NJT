@@ -25,7 +25,7 @@ The **Offers Log** has every offer, whatever happened to it: its outcome, status
 
 ## 2. Talking to a trader yourself
 
-- **For a quick reply, just answer from the WhatsApp Business app.** The agent stops in that chat for an hour, and the trader's open offers become yours: it won't come back to them. A new offer within 3 hours of your last message is yours too. The agent records it and asks nothing.
+- **For a quick reply, just answer from the WhatsApp Business app.** The agent stops in that chat for 30 minutes, and the trader's open offers become yours: it won't come back to them. A new offer within 3 hours of your last message is yours too. The agent records it and asks nothing.
 - **For longer (a call, a deal you are running), tick `buyer_has_it` on the Traders tab.** The agent sends that trader nothing (no questions, counters, reminders or requirement lists) until you untick it. Everything they send is still recorded.
 - **Before you untick it, write in `memory_notes` how the deals ended** ("bought", "dropped", "agent can continue"). The agent reads the note first. If it doesn't say, a row on Trader Questions asks you, and the trader hears nothing meanwhile.
 - **After a call, put what matters later in `memory_notes`:** their language, GST terms or grade for all their stock, singles or lots, what they deal in, the best time to call. The agent uses it from then on. Amounts in a note are ignored: prices always come from NJT's target.

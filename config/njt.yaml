@@ -229,7 +229,7 @@ guardrails:
   banned_phrases: ["confirmed", "confirm the order", "deal done", "deal final", "we will buy", "we'll buy", "purchase order", "PO", "payment", "advance", "pakka", "final hai", "le lenge",
                    "confirm", "done", "chalega", "lelenge", "le lo", "delivery", "dispatch", "pick up", "pickup",
                    "le lete hain", "le lunga", "lelunga", "ho jayega", "ho jaega", "fix hai", "pakki", "manjoor", "manzoor"]  # matched as words, any case
-  takeover_pause_hours: 1             # DEC-159 (24 Nov; NJT asked on 21 Nov): a buyer's reply from the Business app pauses the agent in that chat for this long (was 12)
+  takeover_pause_hours: 0.5           # DEC-248 (11 Dec, Vishal: "make the takeover 30min"; was 1, DEC-159; 12 before): a buyer's reply from the Business app pauses the agent in that chat for this long
   buyer_active_hours: 3               # DEC-185 (28 Nov): a new offer in a chat a buyer wrote in within this many hours is the buyer's (no question from the agent); null: off
   llm_reply_banned: ["we'll take", "we will take", "will take", "accept", "agree", "agreed", "promise", "guarantee",
                      "order", "book", "booked", "reserve", "sure", "definitely", "final", "zaroor", "bilkul", "fix"]  # DEC-046: more for replies the LLM wrote
@@ -526,4 +526,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.111.0"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.111.1"             # on every record, with the model, prompt version and config hash
