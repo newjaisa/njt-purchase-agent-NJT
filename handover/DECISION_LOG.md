@@ -242,6 +242,8 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-222 | A question unanswered for `decide.ask_timeout_hours` waits for its nudge (an evening one: the morning's) and goes to a person `conversation.nudge_handover_hours` (4) after it; each send records how long the trader waited and why (`reply_timing`); a number not on the Traders tab that sends an offer is added, unticked (`conversation.add_unlisted_traders`). | `njt/conversation.py`, `config/njt.yaml` |
 | DEC-224 | The data capture is the agent's only log, beside the server's `data/logs/serve.log` (`capture.*`). | `core/capture_ship.py`, `watchdog.py` |
 | DEC-239 | The Control tab warns when the last `watchdog.reading_failures` (3) AI calls all failed (no credit, a bad key): a warning only, cleared by the next call that works. | `watchdog.py`, `core/llm.py` |
+| DEC-249 | Past WhatsApp's 24 hours no message is drafted (none could go): an open offer goes to a person, a Winning offer waits, and what it waited for goes once the trader writes again. Before, such a draft expired and was drafted again at every pass. | `njt/conversation.py` |
+| DEC-250 | The webhook watch counts only the purchase number's events (another number on a shared WhatsApp account no longer hides its silence), adds up its quiet hours across nights, and warns when its webhook settings change. | `watchdog.py`, `core/store.py` |
 
 ## The sheet and records
 

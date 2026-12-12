@@ -129,6 +129,7 @@ NUDGED_WAITS = ("ask", "check", "counter", "best")  # DEC-218: what the agent as
 WHO_KINDS = ("who", "number", "email")  # who we are, however asked: answered every time (DEC-144, DEC-161, DEC-175)
 _RELEASED: set[tuple[str, str]] = set()  # the data capture: pauses already recorded as ended
 _QUIET_OVER: set[tuple[str, str]] = set()  # quiet windows already recorded as over
+_OUTSIDE: set = set()  # (chat, action, the trader's last message): told once that it was past the 24 hours
 _HELD: dict[str, set[str]] = {}  # DEC-222: why each unsent message was held, by reply id, until it goes (this process)
 AGENT_STARTED = {"nudge", "promise_reminder", "requirement_list"}  # not an answer to a trader's message
 LANGUAGES = {"english": "en", "hinglish": "hi"}
@@ -2649,8 +2650,22 @@ class Conversation:
             how = "off" if mode(self.s, "document_items") == "off" else "suggest"
         if how == "off":
             return None
-        if blocked := guardrails.recipient_problems(guardrails.address(chat), self._context(chat, now)):
+        context = self._context(chat, now)
+        if blocked := guardrails.recipient_problems(guardrails.address(chat), context):
             self._count(f"not drafted: {blocked[0]}")
+            return None
+        if not context.last_inbound_at or now - context.last_inbound_at > timedelta(hours=context.window_hours):
+            # 11 Dec: a Winning offer's check came due as the trader's 24 hours ran out: drafted, blocked, expired and
+            # drafted again at every pass (272 times in 45 minutes). Past the 24 hours nothing can go, so nothing is
+            # drafted: an open offer goes to a person, as an expired draft's did; a Winning one stays Winning, and
+            # what it waits for goes once the trader writes again
+            for o in offers:
+                if o["status"] == OPEN:
+                    self._escalate(o, "needs_human", f"the agent's {plain.action(action).lower()} couldn't go out "
+                                                     "within WhatsApp's 24 hours")
+            if (chat, action, context.last_inbound_at) not in _OUTSIDE:  # once, not at every pass
+                _OUTSIDE.add((chat, action, context.last_inbound_at))
+                self._count(f"not drafted: outside WhatsApp's 24 hours ({action})")
             return None
         if how == "auto" and not defer and not self._newer(chat):
             self._greet(chat, action, now)  # a draft for a buyer is greeted when it goes (send), never ahead of it (DEC-132)

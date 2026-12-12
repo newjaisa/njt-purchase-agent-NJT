@@ -3483,8 +3483,33 @@ def test_a_draft_waiting_for_a_buyer_has_the_trader_hear_noted_at_once_and_once(
     assert [r["action"] for r in c.step(1)] == ["llm_reply", "escalation_hold"]
     c.talk.drafts([], c.start + timedelta(hours=25))  # never approved: expired
     c.step(25 * 60 + 1)
-    holds = [r for r in c.store.outgoing(EVERY_SEND, c.chat) if r["action"] == "escalation_hold"]
-    assert len(holds) == 1, holds
+    holds = [r for r in c.store.outgoing(EVERY_SEND + ("expired",), c.chat) if r["action"] == "escalation_hold"]
+    assert len(holds) == 1, holds  # expired ones too: none drafted again after the 24 hours (11 Dec)
+
+
+def test_a_message_due_after_whatsapps_24_hours_is_not_drafted_again_and_again(tmp_path):
+    """11 Dec: a Winning offer's check came due as the trader's 24 hours ran out. Drafted, it was blocked, expired, and
+    drafted again at every pass (272 times in 45 minutes). Past the 24 hours nothing is drafted: a Winning offer stays
+    Winning and its checks wait for the trader's next message; an open offer goes to a person, as an expired draft's
+    did. Invented messages."""
+    c = Chat(tmp_path)
+    c.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs 15k cash A grade",
+           [item(outcome="at_or_below_target", tab="Winning", condition="grade_a", their_price_inr=15000.0, ratio=0.94)])
+    late = 25 * 60  # the agent's first look at the chat comes after the 24 hours
+    for minute in (late, late + 1, late + 2):
+        c.talk.drafts([], c.start + timedelta(minutes=minute))
+        c.step(minute)
+    assert not c.store.outgoing(EVERY_SEND + ("expired",), c.chat), c.store.outgoing(EVERY_SEND + ("expired",), c.chat)
+    assert c.offer()["status"] == "winning_pending_confirmation"
+    c.says("ok", late + 5, "ok", _not_an_offer())  # the trader writes again: the 24 hours start over
+    asks = [r for r in c.step(late + 6) if r["action"] == "grade_a_check"]
+    assert len(asks) == 1 and _asks_for("battery", asks[0]["text"]), asks
+
+    c2 = Chat(tmp_path / "open")
+    c2.says("offer", 0, "Dell 5490 i5 8th 8/256 20 pcs", [item(outcome="incomplete", missing="price", their_price_inr=None)])
+    c2.step(late)
+    assert not c2.store.outgoing(EVERY_SEND + ("expired",), c2.chat)
+    assert c2.offer()["status"] == "escalated", c2.offer()["status"]
 
 
 def test_photos_sent_with_an_offer_go_on_its_row_and_a_burst_makes_one_row(tmp_path):

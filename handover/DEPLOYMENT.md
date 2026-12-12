@@ -138,7 +138,8 @@ If the tests fail, go back to the version that ran: `git reset --hard <its commi
 | `sheet: couldn't read it (APIError 429)` or `couldn't write it (… 429)` | Google's limit of 60 sheet reads a minute; it recovers by itself within a minute |
 | `jobs failed: …` | The next pass runs as usual. If it repeats, send the log lines to the agent's maintainers |
 | A trader's offer went to Escalations | The Escalations row's reason, what the agent collected and the suggested next step say why |
-| Control tab: `Webhooks: no message or status from Meta since …` or `… no delivery status back` | Meta may have stopped sending: `uv run python -m purchase_agent.webhook.subscriptions show`, and check the app is on the WhatsApp account's subscribed apps |
+| Control tab: `Webhooks: no message or status from Meta for the purchase number since …` or `… no delivery status back` | Meta may have stopped sending: `uv run python -m purchase_agent.webhook.subscriptions show`, and check the app is on the WhatsApp account's subscribed apps |
+| Control tab: `Meta account changes: WEBHOOK_CONFIG_UPDATED …` | someone changed where Meta sends the purchase number's webhooks (the agent never does): run `subscriptions show`, which must name the agent's address; Meta sends a number's messages to one address only (DEC-250) |
 | Control tab: `Webhooks: the agent's app isn't on the WhatsApp account's subscribed apps` | Meta sends the agent nothing: subscribe the app to the account again (`POST /<waba_id>/subscribed_apps` with the system user's token) |
 | Control tab: `Webhooks: Meta account changes: …` | Someone changed the WhatsApp account (a number added, the phone link changed): check the purchase number still sends to the agent |
 | Control tab: `ERP: … our engine prices meanwhile` | The ERP's pricing API didn't answer, or answered something else; the engine prices every offer until it does. Check erp.newjaisa.com and `ERP_MCP_API_KEY` |

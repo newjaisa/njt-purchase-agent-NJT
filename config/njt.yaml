@@ -30,8 +30,8 @@ sources:                              # DEC-037: NJT's files on Google, read-onl
 
 watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing arrived for a day, unnoticed): warnings on the Control tab
   enabled: true
-  active_hours: ["10:00", "20:00"]    # India time: the day's silence counts only in these hours (nights are quiet anyway)
-  silent_hours: 3                     # no webhook event at all for this long within active_hours: a warning
+  active_hours: ["10:00", "20:00"]    # India time: the silence counts only in these hours (nights are quiet anyway), added up across days (DEC-250)
+  silent_hours: 3                     # none of the purchase number's webhook events for this long within active_hours: a warning. DEC-250 (10-11 Dec): only events naming channel.meta.phone_number_id or waba_id count, and a change to its webhook settings is a warning
   unanswered_sends: 3                 # this many messages sent, with no delivery status back from Meta since the first: a warning
   status_grace_minutes: 20            #   a send younger than this isn't counted yet
   sends_window_minutes: 120           #   only the sends of this window count
@@ -526,4 +526,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.111.1"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.111.2"             # on every record, with the model, prompt version and config hash

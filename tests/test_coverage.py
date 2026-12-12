@@ -2333,7 +2333,10 @@ def test_bank_holidays_come_from_rbi_at_most_every_two_weeks(tmp_path):
 def test_the_webhook_watch_warns_before_messages_go_missing(tmp_path):
     """DEC-211 (20-21 Nov: the app dropped off the WhatsApp account and nothing arrived for a day, unnoticed): the
     Control tab warns of a quiet day (nights don't count), of sends with no delivery status back, of the app off the
-    account's subscribed apps and of Meta's account changes; a normal day gives no warning. Invented events."""
+    account's subscribed apps and of Meta's account changes; a normal day gives no warning. DEC-250 (10-11 Dec: the
+    purchase number's webhook settings changed and nothing came for 19 hours, while another number on a shared account
+    kept sending events): only the purchase number's events count, the quiet hours add up across the night, and a
+    change to its webhook settings is a warning. Invented events and ids."""
     import json as _json
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 
@@ -2364,12 +2367,29 @@ def test_the_webhook_watch_warns_before_messages_go_missing(tmp_path):
                         [noon - _td(minutes=m) for m in (90, 60, 30)])
     assert any("no delivery status back" in w for w in watchdog.warnings(s, silent, noon, True))
     assert any("subscribed apps" in w for w in watchdog.warnings(s, busy, noon, False))
-    change = {"entry": [{"changes": [{"field": "account_update", "value": {"event": "PHONE_LINK_CHANGED"}}]}]}
-    ours = {"entry": [{"changes": [{"field": "account_update", "value": {"event": "WEBHOOK_CONFIG_UPDATED"}}]}]}
+    waba = str(s.channel["meta"]["waba_id"])  # the purchase number's account, as Meta names it in the event
+    change = {"entry": [{"id": waba, "changes": [{"field": "account_update", "value": {"event": "PHONE_LINK_CHANGED"}}]}]}
+    ours = {"entry": [{"id": waba, "changes": [{"field": "account_update", "value": {"event": "WEBHOOK_CONFIG_UPDATED"}}]}]}
     moved = store_with([("delivery", noon - _td(minutes=5), "{}"), ("inbound", noon - _td(hours=1), _json.dumps(change)),
                         ("inbound", noon - _td(hours=2), _json.dumps(ours))])
     said = watchdog.warnings(s, moved, noon, True)
-    assert len(said) == 1 and "PHONE_LINK_CHANGED" in said[0] and "WEBHOOK_CONFIG_UPDATED" not in said[0], said
+    assert len(said) == 1 and "PHONE_LINK_CHANGED" in said[0] and "WEBHOOK_CONFIG_UPDATED" in said[0], said
+
+    def other(field, value):  # an event of another number, on another WhatsApp account
+        return _json.dumps({"entry": [{"id": "9000000000001", "changes": [
+            {"field": field, "value": {"metadata": {"phone_number_id": "9000000000002"}, **value}}]}]})
+    theirs = store_with([("inbound", noon - _td(hours=4), "{}"), ("delivery", noon - _td(minutes=5), other("messages", {"statuses": [{}]}))])
+    assert any("no message or status from Meta" in w for w in watchdog.warnings(s, theirs, noon, True))
+    still = store_with([("inbound", noon - _td(minutes=10), "{}"), ("delivery", noon - _td(hours=2), "{}"),
+                        ("delivery", noon - _td(minutes=5), other("messages", {"statuses": [{}]}))],
+                       [noon - _td(minutes=m) for m in (90, 60, 30)])
+    assert any("no delivery status back" in w for w in watchdog.warnings(s, still, noon, True))
+    evening = store_with([("inbound", noon.replace(hour=18) - _td(days=1), "{}")])  # quiet from 18:00: 2 h that evening
+    assert watchdog.warnings(s, evening, noon.replace(hour=10, minute=30), True) == []
+    assert any("no message or status from Meta" in w for w in watchdog.warnings(s, evening, noon.replace(hour=11), True))
+    elsewhere = store_with([("delivery", noon - _td(minutes=5), "{}"),
+                            ("inbound", noon - _td(hours=1), other("account_update", {"event": "WEBHOOK_CONFIG_UPDATED"}))])
+    assert watchdog.warnings(s, elsewhere, noon, True) == []
 
 
 def test_the_control_tab_warns_while_the_ai_calls_fail(monkeypatch):

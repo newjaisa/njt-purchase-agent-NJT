@@ -2,13 +2,17 @@
 WhatsApp account and nothing arrived for a day, unnoticed).
 
 Each run it warns, on the Control tab and in the data capture (when the warnings change), when:
-- the day is quiet: no webhook event at all for watchdog.silent_hours, within watchdog.active_hours (India time;
-  nights are quiet anyway);
+- the purchase number is quiet: none of its webhook events for watchdog.silent_hours, counting only the time within
+  watchdog.active_hours (India time; nights are quiet anyway), across days: quiet from 17:49, a warning at 10:49 the
+  next morning (DEC-250);
 - messages went and nothing came back: watchdog.unanswered_sends or more sent at least status_grace_minutes ago,
   within sends_window_minutes, with no delivery status since the first of them;
 - the agent's app isn't on the WhatsApp account's subscribed apps (Meta's list, read every subscription_check_minutes);
-- Meta told of an account change (account_update: a number added, the phone link changed...) within
-  account_event_hours; a webhook setting changed (our own re-subscribing) is left out.
+- Meta told of a change to the purchase number's account (account_update: a number added, the phone link changed, its
+  webhook settings changed...) within account_event_hours. The agent never changes its webhook settings itself.
+Only the purchase number's events count (DEC-250, 10-11 Dec: NJT's other number on a shared WhatsApp account kept
+sending events for 19 hours while the purchase number's had stopped, and its statuses cleared the warning): those
+naming channel.meta.phone_number_id or waba_id, or no account at all.
 And when the AI calls that read trader messages keep failing (reading_warning, DEC-239).
 
 Read-only: it sends and changes nothing.
@@ -25,7 +29,6 @@ from purchase_agent.config import Settings, get_secrets
 from purchase_agent.core import capture, llm
 
 IST = timezone(timedelta(hours=5, minutes=30))
-QUIET_EVENTS = {"WEBHOOK_CONFIG_UPDATED"}  # our own subscribing changes it: nothing to warn about
 _LISTED: dict = {"checked": None, "listed": None}  # Meta's subscribed apps, read at most every subscription_check_minutes
 
 
@@ -37,6 +40,17 @@ def _hm(text: str) -> tuple[int, int]:
 def _at(day: datetime, hm: str) -> datetime:
     h, m = _hm(hm)
     return day.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
+def _active(since: datetime, now: datetime, start: str, end: str) -> timedelta:
+    """How much of since..now fell within the day's active hours (India time), day by day, at most 30 days back."""
+    since = max(since, now - timedelta(days=30))
+    total, day = timedelta(), since.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    while day <= now:
+        lo, hi = max(since, _at(day, start)), min(now, _at(day, end))
+        total += max(hi - lo, timedelta())
+        day += timedelta(days=1)
+    return total
 
 
 def subscribed(s: Settings) -> bool | None:
@@ -74,18 +88,19 @@ def warnings(s: Settings, store, now: datetime, listed: bool | None = None) -> l
     if not cfg.get("enabled"):
         return []
     out = []
-    ist = now.astimezone(IST)
+    m = s.channel.get("meta") or {}
+    ours = tuple(str(v) for v in (m.get("phone_number_id"), m.get("waba_id")) if v)  # DEC-250: the purchase number's only
     start, end = cfg.get("active_hours") or ["10:00", "20:00"]
     silent = timedelta(hours=float(cfg.get("silent_hours", 3)))
-    last = store.last_event_at()
-    if last and _at(ist, start) <= ist - silent and ist <= _at(ist, end) and now - last > silent:
-        out.append(f"no message or status from Meta since {last.astimezone(IST):%d %b %H:%M}: check the webhook "
-                   f"(webhook.subscriptions show) and the account's subscribed apps")
+    last = store.last_event_at(mentions=ours)
+    if last and _active(last, now, start, end) >= silent:
+        out.append(f"no message or status from Meta for the purchase number since {last.astimezone(IST):%d %b %H:%M}: "
+                   f"check the webhook (webhook.subscriptions show) and the account's subscribed apps")
     grace = timedelta(minutes=float(cfg.get("status_grace_minutes", 20)))
     window = timedelta(minutes=float(cfg.get("sends_window_minutes", 120)))
     sends = [t for t in store.sent_since(now - window) if t <= now - grace]
     if len(sends) >= int(cfg.get("unanswered_sends", 3)):
-        status = store.last_event_at(("delivery", "seen"))
+        status = store.last_event_at(("delivery", "seen"), mentions=ours)
         if not status or status < min(sends):
             out.append(f"{len(sends)} messages sent since {min(sends).astimezone(IST):%H:%M} and no delivery status back "
                        f"from Meta: the webhook may have stopped")
@@ -93,7 +108,7 @@ def warnings(s: Settings, store, now: datetime, listed: bool | None = None) -> l
         out.append("the agent's app isn't on the WhatsApp account's subscribed apps, so Meta sends it nothing: "
                    "subscribe it again (POST /<waba_id>/subscribed_apps)")
     since = now - timedelta(hours=float(cfg.get("account_event_hours", 48)))
-    events = [(at, e) for at, e in store.account_events(since) if e not in QUIET_EVENTS]
+    events = store.account_events(since, mentions=ours)
     if events:
         out.append("Meta account changes: " + ", ".join(f"{e} ({at.astimezone(IST):%d %b %H:%M})"
                                                         for at, e in sorted(events)[-3:]) + ": check the purchase number")

@@ -260,6 +260,19 @@ def _parsed(body: str):
         return body
 
 
+def _event_filter(kinds: tuple[str, ...] | None, mentions: tuple[str, ...]) -> tuple[str, list]:
+    """The WHERE of an events query: of these kinds; with mentions, only bodies naming one of them or no account (11 Dec:
+    another number on a shared WhatsApp account kept sending events while the purchase number's had stopped)."""
+    parts, args = [], []
+    if kinds:
+        parts.append(f"kind IN ({','.join('?' * len(kinds))})")
+        args += list(kinds)
+    if mentions:
+        parts.append("(body NOT LIKE '%\"entry\"%'" + " OR body LIKE ?" * len(mentions) + ")")
+        args += [f"%{m}%" for m in mentions]
+    return (" WHERE " + " AND ".join(parts) if parts else ""), args
+
+
 def _moment(text: str):
     """A stored time as a moment: Meta's are UTC, the agent's India time; one without an offset is UTC."""
     from datetime import datetime, timezone
@@ -598,10 +611,12 @@ class Store:
 
     # --- the webhook watchdog's reads (purchase_agent/watchdog.py) --------------------------------------------------
 
-    def last_event_at(self, kinds: tuple[str, ...] | None = None):
-        """When the latest webhook event arrived (of these kinds), as a moment; None when there is none."""
-        q = "SELECT received_at FROM events" + (f" WHERE kind IN ({','.join('?' * len(kinds))})" if kinds else "")
-        rows = [_moment(r[0]) for r in self.db.execute(q + " ORDER BY id DESC LIMIT 50", kinds or ())]
+    def last_event_at(self, kinds: tuple[str, ...] | None = None, mentions: tuple[str, ...] = ()):
+        """When the latest webhook event arrived (of these kinds), as a moment; None when there is none. mentions: only
+        events whose body names one of these (a number's or an account's id), or names no account at all."""
+        where, args = _event_filter(kinds, mentions)
+        rows = [_moment(r[0]) for r in self.db.execute(f"SELECT received_at FROM events{where} ORDER BY id DESC LIMIT 50",
+                                                       args)]
         return max(rows) if rows else None
 
     def sent_since(self, since) -> list:
@@ -610,12 +625,13 @@ class Store:
                                "ORDER BY rowid DESC LIMIT 300")
         return [t for t in (_moment(r[0]) for r in rows) if t >= since]
 
-    def account_events(self, since) -> list[tuple]:
-        """(moment, name) of Meta's account events (account_update) since then."""
+    def account_events(self, since, mentions: tuple[str, ...] = ()) -> list[tuple]:
+        """(moment, name) of Meta's account events (account_update) since then; mentions as in last_event_at."""
         from purchase_agent.watchdog import account_event_names
         out = []
-        for r in self.db.execute("SELECT received_at, body FROM events WHERE body LIKE '%account_update%' "
-                                 "ORDER BY id DESC LIMIT 50"):
+        where, args = _event_filter(None, mentions)
+        for r in self.db.execute(f"SELECT received_at, body FROM events{where}{' AND' if where else ' WHERE'} "
+                                 "body LIKE '%account_update%' ORDER BY id DESC LIMIT 50", args):
             at = _moment(r[0])
             if at >= since:
                 out += [(at, name) for name in account_event_names(r[1])]
