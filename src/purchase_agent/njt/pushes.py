@@ -245,7 +245,7 @@ class Pushes:
     def _chat(trader: dict) -> str:
         """DEC-125: the chat a row's messages go to: a Trader Groups row's group, a Traders row's number."""
         group = str(trader.get("group_id") or "").strip()
-        return f"{guardrails.GROUP}{group}" if group else guardrails._digits(trader.get("phone"))
+        return f"{guardrails.GROUP}{group}" if group else guardrails.person_number(trader.get("phone"))  # DEC-252
 
     @staticmethod
     def _to(chat: str) -> str:

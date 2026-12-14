@@ -2169,6 +2169,34 @@ def test_a_groups_row_decides_for_that_group_only(tmp_path):
     assert not any(k.startswith("group:") and k != "group:InventedG1" for k in c.talk.traders)  # no id: not a group yet
 
 
+def test_a_number_written_without_91_is_still_that_traders_and_nothing_goes_to_bare_digits(tmp_path):
+    """DEC-252 (14 Dec: 76 Traders rows had 10-digit numbers, "98111 22222", without India's 91; WhatsApp says
+    919811122222, so the agent knew none of those traders: no replies, a second unticked row for each that wrote, and
+    their requirement lists sent to the bare digits): a 10-digit Indian mobile is read with 91 in front, for knowing
+    the trader, writing on their row and sending a list; no message goes to a number without a country code. Invented."""
+    from types import SimpleNamespace
+    from purchase_agent import jobs
+    from purchase_agent.njt import guardrails
+    from purchase_agent.njt.pushes import Pushes
+
+    c = Chat(tmp_path)
+    tabs = {"Traders": [{"name": "Invented Short", "phone": "98111 22222", **ENABLED},
+                        {"name": "Invented Full", "phone": "+91 98111 33333", **ENABLED}],
+            jobs.CONTROL.name: [{"sending_enabled": "TRUE"}], jobs.PENDING_REPLIES.name: [], jobs.LOTS: []}
+    jobs.apply_sheet(tabs, c.talk)
+    assert {"919811122222", "919811133333"} <= set(c.talk.traders) and "9811122222" not in c.talk.traders
+    assert Pushes._chat({"phone": "98111 22222"}) == "919811122222"  # where its list goes
+    context = c.talk._context("919811122222", NOW)
+    assert not guardrails.recipient_problems("+919811122222", context)  # its own trader: enabled
+    assert "no country code" in " ".join(guardrails.recipient_problems("+9811122222", context))
+    assert guardrails.person_number("IN.1349000000000001") == "1349000000000001"  # a business-scoped id: untouched
+    assert guardrails.person_number("+1 415 555 0100") == "14155550100"  # a number with its country code: as written
+    seen = []
+    jobs._set_trader(SimpleNamespace(set_where=lambda tab, col, match, values: seen.append(match("98111 22222")) or 1),
+                     "919811122222", {"notes": "x"})
+    assert seen == [True]  # the trader's own row, not a new one
+
+
 def test_in_a_group_a_buyer_takes_over_only_the_offer_they_touch(tmp_path):
     """DEC-125: in a trader's group, NJT's buyers are members too. A buyer's "ok 👍" takes nothing over: it only holds
     the agent in that group for groups.buyer_quiet_minutes, so it never talks over a person. A buyer replying to an

@@ -244,6 +244,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-239 | The Control tab warns when the last `watchdog.reading_failures` (3) AI calls all failed (no credit, a bad key): a warning only, cleared by the next call that works. | `watchdog.py`, `core/llm.py` |
 | DEC-249 | Past WhatsApp's 24 hours no message is drafted (none could go): an open offer goes to a person, a Winning offer waits, and what it waited for goes once the trader writes again. Before, such a draft expired and was drafted again at every pass. | `njt/conversation.py` |
 | DEC-250 | The webhook watch counts only the purchase number's events (another number on a shared WhatsApp account no longer hides its silence), adds up its quiet hours across nights, and warns when its webhook settings change. | `watchdog.py`, `core/store.py` |
+| DEC-252 | A 10-digit Indian mobile on the Traders tab is read with 91 in front, for knowing the trader, writing on their row and sending their requirement list; no message goes to a number without a country code. | `njt/guardrails.py`, `jobs.py`, `njt/pushes.py` |
 
 ## The sheet and records
 

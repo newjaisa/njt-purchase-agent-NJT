@@ -34,6 +34,7 @@ The **Offers Log** has every offer, whatever happened to it: its outcome, status
 
 | Column | Meaning |
 |---|---|
+| `phone` | The trader's WhatsApp number. With or without +91 and spaces: a 10-digit mobile is read as Indian. A number on two rows: the lower row counts. |
 | `agent_enabled` | Ticked: the agent talks to this trader. Unticked: it says nothing to them (still records everything). |
 | `opted_in` | Ticked: they get NJT's requirement lists. A trader who asks to stop is unticked by the agent. |
 | `buyer_has_it` | Ticked while you handle the trader yourself (section 2). |

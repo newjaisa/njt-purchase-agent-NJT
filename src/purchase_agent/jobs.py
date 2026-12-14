@@ -911,7 +911,7 @@ def _set_trader(sheet: GoogleSheet, chat: str, values: dict) -> bool:
         if _groups_on():
             sheet.set_where(TRADER_GROUPS_TAB, "group_id", lambda v, g=chat[len(GROUP):]: str(v or "").strip() == g, values)
         return True
-    return bool(sheet.set_where("Traders", "phone", lambda v: _digits(v) == chat, values))
+    return bool(sheet.set_where("Traders", "phone", lambda v: guardrails.person_number(v) == chat, values))  # DEC-252
 
 
 def _groups_on() -> bool:
@@ -1012,7 +1012,8 @@ def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
         except Exception as e:
             talk.counts[f"memory: buyer notes failed: {type(e).__name__}"] += 1
             capture.record("error", payload={"where": "buyer notes", "error": f"{type(e).__name__}: {e}"[:300]})
-    talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
+    talk.traders = {guardrails.person_number(r.get("phone")): r for r in tabs["Traders"]  # DEC-252: "98111 22222" is
+                    if guardrails.person_number(r.get("phone"))}                          # 919811122222, as WhatsApp says
     talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
     talk.traders.update({f"{GROUP}{str(r['group_id']).strip()}": r for r in groups})

@@ -82,11 +82,19 @@ GROUP = "group:"  # DEC-125: a group's chat id is GROUP + Meta's group id
 GROUPS_DM = "groups-dm:"  # DEC-129: a one-to-one chat on the groups number (meta_cloud.GROUPS_DM)
 
 
+def person_number(value: str | None) -> str:
+    """A person's number as WhatsApp gives it: its digits, country code first. A 10-digit Indian mobile written
+    without its 91 gets it in front (DEC-252, 14 Dec: 76 Traders rows were written so; the agent knew none of those
+    traders, added a second row for each that wrote, and sent their requirement lists to the bare 10 digits)."""
+    digits = _digits(value)
+    return "91" + digits if len(digits) == 10 and digits[0] in "6789" else digits
+
+
 def chat_key(chat: str | None) -> str:
     """A recipient as the allowlist, the staff list and the Traders keys know it: a group by its whole id (never the
-    digits inside it, which could look like someone's number), a person by the digits of their number."""
+    digits inside it, which could look like someone's number), a person by their number (person_number)."""
     chat = (chat or "").strip()
-    return chat if chat.startswith((GROUP, GROUPS_DM)) else _digits(chat)
+    return chat if chat.startswith((GROUP, GROUPS_DM)) else person_number(chat)
 
 
 def address(chat: str) -> str:
@@ -136,6 +144,8 @@ def recipient_problems(phone: str, c: Context) -> list[str]:
     """Who may get a message at all: checked before a draft is made, and again before it is sent."""
     out = []
     number = chat_key(phone)
+    if re.fullmatch(r"\+?\d+", (phone or "").strip()) and len(_digits(phone)) < 11:  # DEC-252: WhatsApp would read
+        out.append("the number has no country code: check it on the Traders tab")  # its first digits as a country's
     if number in c.staff:
         out.append("this is an NJT staff number: the agent never messages staff")
     if not (c.trader and _yes(c.trader.get("agent_enabled"))):
