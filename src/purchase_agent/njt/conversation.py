@@ -1952,7 +1952,8 @@ class Conversation:
             return
         m = self.store.get_message(a["message_id"])
         try:
-            draft = self.drafter(m, self.store.chat_messages(chat, m.sent_at, self.s.extraction.previous_messages_context)).parsed
+            draft = self.drafter(m, self.store.chat_messages(chat, m.sent_at, self.s.extraction.previous_messages_context,
+                                                             m.message_id)).parsed
         except Exception as e:
             self._needs_reply(a, f"the agent couldn't write a reply (a technical error: {type(e).__name__})", now)
             return

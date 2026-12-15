@@ -2273,6 +2273,25 @@ def test_memory_reads_in_real_time_and_promises_say_no_numbers(tmp_path):
     assert memory._fact_line(note, masked=True) == "Buyer's note: sells 5490 [amount], last [amount] (noted 24 Nov)"
 
 
+def test_messages_sent_in_the_same_second_are_each_others_context(tmp_path):
+    """DEC-253 (15 Dec: a trader sent three texts in one second, a size, a split and a quantity; each was read without
+    the other two, so each took its item from a buyer's question of the day before: two offers, both the wrong item).
+    WhatsApp times a message to the second: a message's context holds the ones sent in its second that came in before
+    it, in the order they came, never itself or one after it; a message updated later keeps its place. Invented."""
+    store, chat = Store(tmp_path / "t.db"), "919800000001"
+    at = datetime(2026, 12, 15, 9, 16, 33, tzinfo=timezone.utc)
+    store.add_message(_msg("ask", "echo", "i5 10th 8/256 required", at - timedelta(hours=20)))
+    for n, text in enumerate(["23.5 and 24 both", "half half", "500 quantity"], start=1):
+        store.add_message(_msg(f"s{n}", "inbound", text, at))
+    store.update_message(store.get_message("s1"))  # its file fetched, say: still where it came in
+    context = lambda mid: [m.message_id for m in store.chat_messages(chat, at, 8, mid)]  # noqa: E731
+    assert context("s3") == ["ask", "s1", "s2"]
+    assert context("s1") == ["ask"]
+    assert [m.message_id for m in store.chat_messages(chat, at, 8)] == ["ask"]  # no message named: before its second only
+    assert [m.message_id for m in store.chat_context(chat, at, 48, 30, 1, "s2")] == ["ask", "s1"]
+    store.close()
+
+
 def test_a_traders_answer_in_utc_comes_after_our_question_in_india_time(tmp_path):
     """25 Nov: Meta's times are kept in UTC and ours in India time. Compared as text, a trader's answer within 5.5
     hours of our question looked older than it: the reader's context left our question out, and the agent didn't see

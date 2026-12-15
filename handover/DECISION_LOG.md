@@ -245,6 +245,7 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-249 | Past WhatsApp's 24 hours no message is drafted (none could go): an open offer goes to a person, a Winning offer waits, and what it waited for goes once the trader writes again. Before, such a draft expired and was drafted again at every pass. | `njt/conversation.py` |
 | DEC-250 | The webhook watch counts only the purchase number's events (another number on a shared WhatsApp account no longer hides its silence), adds up its quiet hours across nights, and warns when its webhook settings change. | `watchdog.py`, `core/store.py` |
 | DEC-252 | A 10-digit Indian mobile on the Traders tab is read with 91 in front, for knowing the trader, writing on their row and sending their requirement list; no message goes to a number without a country code. | `njt/guardrails.py`, `jobs.py`, `njt/pushes.py` |
+| DEC-253 | Messages a trader sends in the same second are read with each other: a message's context holds those sent in its second that came in before it (WhatsApp times messages to the second). | `core/store.py`, `jobs.py`, `njt/conversation.py` |
 
 ## The sheet and records
 

@@ -315,8 +315,8 @@ class Jobs:
         c = self._memory_cfg()
         if c.get("enabled"):
             return self.store.chat_context(m.chat_id, m.sent_at, float(c.get("context_hours", 48)),
-                                           int(c.get("context_max", 50)), int(c.get("context_min", 6)))
-        return self.store.chat_messages(m.chat_id, m.sent_at, self.window)
+                                           int(c.get("context_max", 50)), int(c.get("context_min", 6)), m.message_id)
+        return self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id)  # DEC-253: its second too
 
     def _background(self, m: Message) -> str | None:
         """With memory on: the trader's memory card and the chat's open offers, for the reader; None while off (the
@@ -521,7 +521,8 @@ class Jobs:
 
     def _pick_faq(self, m: Message, asked: str, questions: list[str]) -> int | None:
         """The FAQ row (its position in `questions`) that answers the trader's question, or None (26 Nov)."""
-        n = pick_faq(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), asked, questions).parsed.faq
+        n = pick_faq(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id), asked,
+                     questions).parsed.faq
         return n - 1 if n and 1 <= n <= len(questions) else None
 
     def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
@@ -614,7 +615,7 @@ class Jobs:
         phone = _digits(m.sender_phone or m.chat_id)
         try:
             push = self.pushes.push_for(m)
-            result = read_profile(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, 4),
+            result = read_profile(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, 4, m.message_id),
                                   push["summary"] if push else None)
         except Exception:
             self.counts["trader profile read failed"] += 1
@@ -773,7 +774,7 @@ class Jobs:
     def _late_list(self, m: Message) -> list[Record]:
         """A stock list whose download failed at first: read now, as on receipt (spec §13). Its caption was read then."""
         try:
-            listed = self.pipe.document(m, self.store.chat_messages(m.chat_id, m.sent_at, self.window))
+            listed = self.pipe.document(m, self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id))
         except Exception:  # the list stays linked for a buyer (Escalations)
             self.counts["late lists not read"] += 1
             return []

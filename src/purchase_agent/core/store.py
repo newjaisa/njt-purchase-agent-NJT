@@ -362,18 +362,25 @@ class Store:
         self.db.execute("UPDATE messages SET body = ? WHERE message_id = ?", (m.model_dump_json(), m.message_id))
         capture.record("message_updated", ids={"message_id": m.message_id, "chat_id": m.chat_id}, payload=m.model_dump(mode="json"))
 
-    def chat_messages(self, chat_id: str, before: datetime, limit: int) -> list[Message]:
+    def chat_messages(self, chat_id: str, before: datetime, limit: int, upto: str | None = None) -> list[Message]:
         """The chat's last messages before a time, oldest first: the context the LLM sees. Ordered and cut by the
         moment each was sent, whatever offset its time was stored with (a provider's may be UTC, ours local time),
-        never by the stored text: every time comparison on messages here is so."""
-        rows = self.db.execute("SELECT body FROM messages WHERE chat_id = ? AND julianday(sent_at) < julianday(?) "
-                               "ORDER BY julianday(sent_at) DESC LIMIT ?", (chat_id, before.isoformat(), limit)).fetchall()
+        never by the stored text: every time comparison on messages here is so. Messages sent in the same second
+        keep the order they came in. upto: a message's id, its context: the messages sent in its second that came in
+        before it count as earlier too (DEC-253: WhatsApp times a message to the second, and three texts a trader sent
+        at once were each read without the other two)."""
+        rows = self.db.execute(
+            "SELECT body FROM messages WHERE chat_id = ? AND (julianday(sent_at) < julianday(?) OR (julianday(sent_at) = "
+            "julianday(?) AND rowid < (SELECT rowid FROM messages WHERE message_id = ?))) "
+            "ORDER BY julianday(sent_at) DESC, rowid DESC LIMIT ?",
+            (chat_id, before.isoformat(), before.isoformat(), upto, limit)).fetchall()
         return [Message.model_validate_json(r["body"]) for r in reversed(rows)]
 
-    def chat_context(self, chat_id: str, before: datetime, hours: float, most: int, least: int) -> list[Message]:
+    def chat_context(self, chat_id: str, before: datetime, hours: float, most: int, least: int,
+                     upto: str | None = None) -> list[Message]:
         """The chat's messages of the last `hours` before a time (at most `most`; at least the last `least`, however
-        old), oldest first: the reader's context with memory on."""
-        recent = self.chat_messages(chat_id, before, most)
+        old), oldest first: the reader's context with memory on. upto: as chat_messages."""
+        recent = self.chat_messages(chat_id, before, most, upto)
         cut = before - timedelta(hours=hours)
         within = [m for m in recent if (m.sent_at if m.sent_at.tzinfo or not cut.tzinfo
                                         else m.sent_at.replace(tzinfo=cut.tzinfo)) >= cut]
