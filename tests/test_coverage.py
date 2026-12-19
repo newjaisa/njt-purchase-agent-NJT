@@ -2322,3 +2322,132 @@ def test_the_webhook_watch_warns_before_messages_go_missing(tmp_path):
     said = watchdog.warnings(s, moved, noon, True)
     assert len(said) == 1 and "PHONE_LINK_CHANGED" in said[0] and "WEBHOOK_CONFIG_UPDATED" not in said[0], said
 
+
+
+# --- EXI: NJT's excess spares list on the same number (19 Dec 2026) ------------------------------------------------
+
+def _excess_settings(enabled=True):
+    s = get_settings()
+    return s.model_copy(update={"excess": {**(getattr(s, "excess", None) or {}), "enabled": enabled},
+                                "erp_pricing": {**s.erp_pricing, "base_url": "http://erp.invalid"}})
+
+
+EXCESS_LIST = {"rfq": "EXRFQ-0001", "supplier": "Invented Spares Co", "valid_till": "2099-12-31",
+               "link": "http://erp.invalid/excess_offer?token=x",
+               "lines": [{"no": 1, "item_code": "RAM-8GB-DDR4-INV", "title": "8 GB DDR4 laptop RAM", "qty": 40, "price": 1100},
+                         {"no": 2, "item_code": "SSD-256-NVME-INV", "title": "256 GB NVMe SSD", "qty": 25, "price": 1500},
+                         {"no": 3, "item_code": "ADP-65W-DELL-INV", "title": "65W Dell adaptor", "qty": 60, "price": 450}]}
+
+
+def test_excess_numbered_replies_are_read_by_code():
+    from purchase_agent.njt.excess import parse_numbered
+    got = parse_numbered("3 20 900\n1 - 10 pcs @ 1,050/-\n2 1450", 3)
+    assert [(l.no, l.qty, l.price) for l in got] == [(3, 20, 900), (1, 10, 1050), (2, None, 1450)]
+    assert parse_numbered("Dell 5490 i5 8th 8/256 17500", 3) is None  # a purchase offer stays the purchase agent's
+    assert parse_numbered("4 10 900", 3) is None  # no item 4 on the list
+    assert parse_numbered("3 20 900\nsend photos", 3) is None  # a line that isn't a price: not all numbers
+    assert parse_numbered("", 3) is None
+
+
+def test_our_excel_sent_back_is_read_by_code():
+    import io
+    from openpyxl import Workbook
+    from purchase_agent.njt.excess import MARKER, parse_excel
+    wb = Workbook()
+    ws = wb.active
+    ws.append([f"{MARKER} EXRFQ-0001 Invented Spares Co"])
+    ws.append(["No", "Item code", "Part", "Qty available", "Our price", "Your qty", "Your price"])
+    ws.append([1, "RAM-8GB-DDR4-INV", "8 GB DDR4 laptop RAM", 40, 1100, 15, 1000])
+    ws.append([2, "SSD-256-NVME-INV", "256 GB NVMe SSD", 25, 1500, None, None])  # not priced: left out
+    ws.append([3, "ADP-65W-DELL-INV", "65W Dell adaptor", 60, 450, None, "420"])  # no qty: the full quantity
+    buf = io.BytesIO()
+    wb.save(buf)
+    got = parse_excel(buf.getvalue(), EXCESS_LIST)
+    assert [(l.no, l.qty, l.price) for l in got] == [(1, 15, 1000), (3, None, 420)]
+    other = Workbook()
+    other.active.append(["Model", "Qty", "Price"])  # a trader's own stock list: not ours
+    buf = io.BytesIO()
+    other.save(buf)
+    assert parse_excel(buf.getvalue(), EXCESS_LIST) is None
+
+
+def test_a_reply_to_the_excess_list_goes_to_erp_and_a_purchase_offer_does_not(monkeypatch, tmp_path):
+    """Coverage and routing: with a list open in the chat, numbered prices go to ERP's excess API (never the purchase
+    reader) and get a record flagged excess_quote; an ordinary purchase offer in the same chat is the purchase
+    agent's as before. With excess off, nothing changes."""
+    import httpx
+    from purchase_agent.njt import excess
+    read = []
+    monkeypatch.setattr(pipeline, "extract", lambda llm, message, context, per_call, asked=None, background=None: (
+        read.append(message.text) or SimpleNamespace(parsed=MessageExtraction(intent="new_offer", items=[ExtractedItem(**ITEM)], asks=[]),
+                                                     from_cache=True, model="stub", prompt_version="stub", usage=None)))
+    monkeypatch.setattr(jobs, "ROOT", tmp_path)
+    erp = []
+
+    def answer(request):
+        erp.append(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200, json={"message": {"ok": True, "bid": "EXBID-0001", "status": "Countered",
+                                                       "reply": "Hi, our best price: 1. 65W Dell adaptor - 20 pcs - Rs 430"}})
+    monkeypatch.setattr(excess, "get_secrets", lambda: SimpleNamespace(erp_mcp_api_key=SimpleNamespace(get_secret_value=lambda: "k")))
+    settings = _excess_settings()
+    store = Store(tmp_path / "live.db")
+    now = datetime.now(timezone.utc)
+    excess.remember_list(store, fake_meta.TRADER, EXCESS_LIST, ["wamid.list-1"], now)
+    quote = fake_meta.inbound_body("3 20 900")
+    offer = fake_meta.inbound_body("Dell 5490 i5 8th 8/256 10 pcs 17.5k cash")
+    for body in (quote, offer):
+        store.add_event("meta", "inbound", json.dumps(body))
+    j = jobs.Jobs(settings, store, meta(), pipeline.Pipeline(settings, BrokenSheet(), llm=None))
+    j.excess.transport = httpx.MockTransport(answer)
+    records = j.run()
+    by = {}
+    for r in records:
+        by.setdefault(r.message_id, []).append(r)
+    q = by[quote["entry"][0]["changes"][0]["value"]["messages"][0]["id"]]
+    assert len(q) == 1 and "excess_quote" in q[0].flags and q[0].outcome == "not_an_offer" and "EXBID-0001" in q[0].reason, q
+    assert json.loads(erp[0]["lines"]) == [{"no": 3, "item_code": "ADP-65W-DELL-INV", "qty": 20.0, "rate": 900.0}]
+    assert erp[0]["rfq"] == "EXRFQ-0001" and erp[0]["phone"] == fake_meta.TRADER
+    assert read == ["Dell 5490 i5 8th 8/256 10 pcs 17.5k cash"], read  # the quote never reached the purchase reader
+    assert all(r.outcome and r.tab for r in records)
+    assert not store.uncovered_inbound()
+    store.close()
+
+
+def test_the_excess_list_goes_as_a_file_inside_the_24_hours_and_as_the_template_outside(monkeypatch, tmp_path):
+    import base64
+    from purchase_agent.njt import excess
+    monkeypatch.setattr(excess, "get_secrets", lambda: SimpleNamespace(agent_sending_enabled=True, allowed_test_recipients=""))
+    sent = []
+
+    class Ch:
+        def upload_media(self, data, mime, name):
+            sent.append(("upload", name))
+            return "media-1"
+
+        def send_document(self, to, media_id, name, caption=None, client_id=None):
+            sent.append(("document", to))
+            return "wamid.doc"
+
+        def send_text(self, to, text, client_id=None, reply_to=None):
+            sent.append(("text", to))
+            return "wamid.text"
+
+        def send_template_document(self, to, name, language, media_id, file_name, params, client_id=None):
+            sent.append(("template", name, tuple(params)))
+            return "wamid.tpl"
+
+    s = _excess_settings()
+    store = Store(tmp_path / "live.db")
+    now = datetime.now(timezone.utc)
+    doc = {"filename": "NewJaisa-Excess-EXRFQ-0001.xlsx", "base64": base64.b64encode(b"xlsx").decode()}
+    ex = {**EXCESS_LIST, "template_params": ["Invented Spares Co", "3", "31 Dec", "http://erp.invalid/x"]}
+    out = excess.send_list(s, store, Ch(), fake_meta.TRADER, "list text", doc, ex, now)
+    assert out["ok"] and out["sent_as"] == "template" and ("template", "njt_excess_list", tuple(ex["template_params"])) in sent
+    store.add_message(meta().parse("inbound", fake_meta.inbound_body("hello"))[0])  # the trader wrote: window open
+    sent.clear()
+    out = excess.send_list(s, store, Ch(), fake_meta.TRADER, "list text", doc, ex, datetime.now(timezone.utc))
+    assert out["sent_as"] == "document and text" and [k[0] for k in sent] == ["upload", "document", "text"]
+    assert excess.open_list(store, fake_meta.TRADER, datetime.now(timezone.utc))["message_ids"] == ["wamid.doc", "wamid.text"]
+    off = excess.send_list(_excess_settings(False), store, Ch(), fake_meta.TRADER, "x", doc, ex, now)
+    assert not off["ok"]  # excess.enabled off: nothing goes
+    store.close()

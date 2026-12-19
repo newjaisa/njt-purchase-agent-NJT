@@ -196,6 +196,25 @@ async def erp_send(request: Request) -> dict:
         phone_number_id=meta_cfg.get("phone_number_id") or "",
         token=token.get_secret_value(),
     )
+    if (payload or {}).get("excess"):  # EXI (19 Dec): NJT's excess spares list, an Excel and the trader's link
+        document = (payload or {}).get("document") or {}
+        if not document.get("base64"):
+            raise HTTPException(status_code=400, detail="an excess list needs its document (base64)")
+        from purchase_agent.njt import excess
+
+        def _send_list() -> dict:
+            return excess.send_list(s, _store(), channel, phone, message, document, payload["excess"],
+                                    datetime.now().astimezone(), lock=_STORE)
+        try:
+            out = await run_in_threadpool(_send_list)
+        except Exception as e:  # Meta refused (a template not approved, a bad file): ERP falls back to email
+            _log(f"erp/send excess: failed ({type(e).__name__})")
+            raise HTTPException(status_code=502, detail=f"excess list not sent: {type(e).__name__}: {e}"[:300])
+        if not out.get("ok"):
+            raise HTTPException(status_code=409, detail=out.get("error") or "excess list not sent")
+        _log(f"erp/send excess: {out.get('sent_as')} to {phone[-4:]}")
+        return out
+
     msg_id = await run_in_threadpool(channel.send_text, phone, message)
     _log(f"erp/send: sent to {phone[-4:] if len(phone) >= 4 else phone}")
     return {"ok": True, "message_id": msg_id}

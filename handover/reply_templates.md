@@ -221,3 +221,8 @@ In the trader's language, one or two short sentences, the way a buyer chats, onl
 ## What a message may never say (guardrails)
 
 No commitment, in English or Hinglish: "confirmed", "deal done", "we will buy", "PO", "payment", "advance", "pakka", "final hai", "le lenge", "le lete hain", "ho jayega", "fix hai", "pakki", "manjoor" and the rest of `guardrails.banned_phrases`. No price outside a counter, and none without "subject to confirmation". `test_guardrails.py` checks that every fixed reply above, in both languages, passes these checks.
+
+## Excess spares (EXI, DEC-234)
+
+- Asked once per list, when a trader quotes our excess list but no item, quantity and price can be read: "Sir, please send your price one item per line: item number, quantity and your price per piece, for example 3 20 900. Or fill your prices on the link we sent."
+- Every other excess message (the list, ERP's counter, the agreed order) is ERP's own text (`nj_features.excess.sales_rfq.rfq_message`, `sales_bid._counter_message`, `_agreed_message`).

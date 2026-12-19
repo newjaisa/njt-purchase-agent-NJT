@@ -38,6 +38,13 @@ watchdog:                              # DEC-211 (1): after 20-21 Nov (nothing a
   subscription_check_minutes: 60      # Meta's subscribed apps for the WhatsApp account read this often (the agent's app must be on it)
   account_event_hours: 48             # Meta's account events (a number added, the phone link changed) shown this long
 
+excess:                               # EXI (19 Dec 2026): NJT selling its excess spare parts on this number; ERP (nj_features.excess) decides every price
+  enabled: false                      # off until NJT switches it on: /erp/send refuses an excess list and no reply is read as one
+  list_template: njt_excess_list      # outside the 24 hours the list goes as this approved template (document header; body: name, items, valid till, link); WHATSAPP_TEMPLATES.md
+  template_language: en
+  grace_days: 1                       # a reply this many days after the list's valid-till date still counts as a reply to it
+  require_agent_enabled: false        # true: ERP's answers go only to traders ticked agent_enabled on the Traders tab (ERP already picks who gets the list: Will Buy suppliers)
+
 erp_pricing:                           # DEC-195 to DEC-209: target prices from NJT's ERP, through our API inside it
   source: erp                         # DEC-231 (1 Dec): on, for NJT to check on the live agent; until NJT's API answers (and ERP_MCP_API_KEY is in .env) the engine prices everything, and the ERP is tried again every refresh_minutes; engine: off. erp: the ERP's
   # As Is price (and Grade A, once the API gives it), the engine for the rest (a barebone, no model, a value the ERP lacks, the ERP not answering)
@@ -522,4 +529,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.108.1"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.109.0"             # on every record, with the model, prompt version and config hash

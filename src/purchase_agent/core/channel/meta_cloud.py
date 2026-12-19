@@ -291,6 +291,37 @@ class MetaCloud:
         return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template,
                            **({"biz_opaque_callback_data": client_id} if client_id else {})})
 
+    # --- documents (EXI, 19 Dec 2026): only the /erp/send of an excess list (njt/excess.py) calls these ---------
+
+    def upload_media(self, data: bytes, mime: str, file_name: str) -> str:
+        """A file put on Meta for sending (its media id, valid 30 days)."""
+        started = time.monotonic()
+        response = self.http.post(f"{self.base}/{self.phone_number_id}/media",
+                                  data={"messaging_product": "whatsapp", "type": mime},
+                                  files={"file": (file_name, data, mime)})
+        capture.api_call("meta", "POST", "media_upload", started, status=response.status_code,
+                         request={"file_name": file_name, "mime": mime, "bytes": len(data)}, response=_answer(response))
+        response.raise_for_status()
+        return response.json()["id"]
+
+    def send_document(self, to: str, media_id: str, file_name: str, caption: str | None = None,
+                      client_id: str | None = None) -> str:
+        """A file inside the 24-hour window."""
+        document = {"id": media_id, "filename": file_name, **({"caption": caption} if caption else {})}
+        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "document", "document": document,
+                           **({"biz_opaque_callback_data": client_id} if client_id else {})})
+
+    def send_template_document(self, to: str, name: str, language: str, media_id: str, file_name: str,
+                               placeholders: list[str], client_id: str | None = None) -> str:
+        """An approved template whose header is a document (outside the 24-hour window)."""
+        components: list[dict] = [{"type": "header", "parameters": [
+            {"type": "document", "document": {"id": media_id, "filename": file_name}}]}]
+        if placeholders:
+            components.append({"type": "body", "parameters": [{"type": "text", "text": p} for p in placeholders]})
+        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template",
+                           "template": {"name": name, "language": {"code": language}, "components": components},
+                           **({"biz_opaque_callback_data": client_id} if client_id else {})})
+
     # --- groups (DEC-125): only njt/groups.py calls these ------------------------------------------
 
     def _call(self, method: str, path: str, **kwargs) -> dict:
@@ -407,6 +438,17 @@ class MetaNumbers:
 
     def fetch_media(self, url: str) -> tuple[bytes, str]:
         return self.dm.fetch_media(url)  # one app, one token: either number's channel can fetch it
+
+    def upload_media(self, data: bytes, mime: str, file_name: str) -> str:
+        return self.dm.upload_media(data, mime, file_name)  # the excess list goes from the DM number only
+
+    def send_document(self, to: str, media_id: str, file_name: str, caption: str | None = None,
+                      client_id: str | None = None) -> str:
+        return self.dm.send_document(to, media_id, file_name, caption, client_id=client_id)
+
+    def send_template_document(self, to: str, name: str, language: str, media_id: str, file_name: str,
+                               placeholders: list[str], client_id: str | None = None) -> str:
+        return self.dm.send_template_document(to, name, language, media_id, file_name, placeholders, client_id=client_id)
 
     def create_group(self, subject: str, description: str | None = None, approval: bool = True) -> dict:
         return self.groups.create_group(subject, description, approval)
