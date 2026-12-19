@@ -2356,10 +2356,10 @@ def test_our_excel_sent_back_is_read_by_code():
     wb = Workbook()
     ws = wb.active
     ws.append([f"{MARKER} EXRFQ-0001 Invented Spares Co"])
-    ws.append(["No", "Item code", "Part", "Qty available", "Our price", "Your qty", "Your price"])
-    ws.append([1, "RAM-8GB-DDR4-INV", "8 GB DDR4 laptop RAM", 40, 1100, 15, 1000])
-    ws.append([2, "SSD-256-NVME-INV", "256 GB NVMe SSD", 25, 1500, None, None])  # not priced: left out
-    ws.append([3, "ADP-65W-DELL-INV", "65W Dell adaptor", 60, 450, None, "420"])  # no qty: the full quantity
+    ws.append(["No", "Item code", "Part", "Item group", "Qty available", "Our price (₹)", "Your qty", "Your price (₹)"])
+    ws.append([1, "RAM-8GB-DDR4-INV", "8 GB DDR4 laptop RAM", "Laptop RAM", 40, 1100, 15, 1000])
+    ws.append([2, "SSD-256-NVME-INV", "256 GB NVMe SSD", "LAPTOP STORAGE", 25, 1500, None, None])  # not priced: left out
+    ws.append([3, "ADP-65W-DELL-INV", "65W Dell adaptor", "Laptop Adaptors", 60, 450, None, "420"])  # no qty: the full quantity
     buf = io.BytesIO()
     wb.save(buf)
     got = parse_excel(buf.getvalue(), EXCESS_LIST)

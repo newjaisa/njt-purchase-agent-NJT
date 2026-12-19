@@ -152,9 +152,31 @@ def parse_numbered(text: str, n_lines: int) -> list[Line] | None:
     return out
 
 
+def _media_path(m: Message) -> Path | None:
+    if not m.media_ref or m.media_ref.startswith("http"):
+        return None
+    path = Path(m.media_ref) if Path(m.media_ref).is_absolute() else ROOT / m.media_ref
+    return path if path.exists() else None
+
+
 def is_our_excel(m: Message) -> bool:
-    return bool(m.attachment_kind and (m.file_name or "").lower().startswith("newjaisa-excess")
-                and (m.file_name or "").lower().endswith((".xlsx", ".xlsm")))
+    """Our list's Excel: by its name, or (renamed by the trader) by the marker in A1 of its first sheet. A trader's own
+    stock list is never ours: it goes to the purchase agent as a lot."""
+    name = (m.file_name or "").lower()
+    if not m.attachment_kind or not name.endswith((".xlsx", ".xlsm")):
+        return False
+    if name.startswith("newjaisa-excess"):
+        return True
+    path = _media_path(m)
+    if not path:
+        return False
+    try:
+        from openpyxl import load_workbook
+        ws = load_workbook(path, read_only=True).worksheets[0]
+        first = next(ws.iter_rows(min_row=1, max_row=1, max_col=1, values_only=True), (None,))[0]
+        return str(first or "").startswith(MARKER)
+    except Exception:
+        return False
 
 
 def parse_excel(data: bytes, lst: dict) -> list[Line] | None:
@@ -169,12 +191,14 @@ def parse_excel(data: bytes, lst: dict) -> list[Line] | None:
         rows = list(ws.iter_rows(values_only=True))
         if not rows or not str(rows[0][0] or "").startswith(MARKER):
             continue
-        head_at = next((i for i, r in enumerate(rows) if r and any(str(c or "").strip().lower() == "your price"
-                                                                    for c in r)), None)
+        def name(c) -> str:  # "Your price (₹)" -> "your price"
+            return re.sub(r"\s*\(.*\)\s*$", "", str(c or "").strip().lower())
+
+        head_at = next((i for i, r in enumerate(rows) if r and any(name(c) == "your price" for c in r)), None)
         if head_at is None:
             return None
-        head = [str(c or "").strip().lower() for c in rows[head_at]]
-        col = {name: head.index(name) for name in ("no", "item code", "your qty", "your price") if name in head}
+        head = [name(c) for c in rows[head_at]]
+        col = {n: head.index(n) for n in ("no", "item code", "your qty", "your price") if n in head}
         if "your price" not in col or not ({"no", "item code"} & set(col)):
             return None
         by_code = {str(l.get("item_code")): int(l["no"]) for l in lst["lines"]}
@@ -322,10 +346,8 @@ class Excess:
                              f"{answer.get('status') or ''}; ERP's answer {'sent' if sent else 'not sent'}".strip())
 
     def _excel(self, m: Message, lst: dict) -> list[Line] | None:
-        path = Path(m.media_ref) if m.media_ref and Path(m.media_ref).is_absolute() else ROOT / (m.media_ref or "")
-        if not m.media_ref or not path.exists():
-            return None
-        return parse_excel(path.read_bytes(), lst)
+        path = _media_path(m)
+        return parse_excel(path.read_bytes(), lst) if path else None
 
     def _send(self, m: Message, text: str, now: datetime, reply_to: str | None = None) -> bool:
         """ERP's words to the trader, through the sending locks (never the purchase price checks: this is NJT selling,
