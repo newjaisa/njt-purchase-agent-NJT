@@ -276,10 +276,13 @@ class MetaCloud:
         return response.json()["messages"][0]["id"]
 
     def send_text(self, to: str, text: str, client_id: str | None = None, reply_to: str | None = None) -> str:
-        return self._post({"messaging_product": "whatsapp", **self._to(to),
-                           "type": "text", "text": {"body": text, "preview_url": False},
-                           **({"context": {"message_id": reply_to}} if reply_to else {}),  # shown quoting their message
-                           **({"biz_opaque_callback_data": client_id} if client_id else {})})  # back on its reports
+        msg_id = self._post({"messaging_product": "whatsapp", **self._to(to),
+                             "type": "text", "text": {"body": text, "preview_url": False},
+                             **({"context": {"message_id": reply_to}} if reply_to else {}),  # shown quoting their message
+                             **({"biz_opaque_callback_data": client_id} if client_id else {})})  # back on its reports
+        from purchase_agent.njt.chatwoot_relay import relay_bot_message
+        relay_bot_message(to, text, msg_id)
+        return msg_id
 
     def send_template(self, to: str, name: str, language: str, placeholders: list[str],
                       client_id: str | None = None, sender: str | None = None) -> str:
@@ -288,8 +291,12 @@ class MetaCloud:
         template: dict = {"name": name, "language": {"code": language}}
         if placeholders:
             template["components"] = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in placeholders]}]
-        return self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template,
-                           **({"biz_opaque_callback_data": client_id} if client_id else {})})
+        msg_id = self._post({"messaging_product": "whatsapp", **self._to(to), "type": "template", "template": template,
+                             **({"biz_opaque_callback_data": client_id} if client_id else {})})
+        from purchase_agent.njt.chatwoot_relay import relay_bot_message
+        summary = f"[Template: {name}]" + (f" {' | '.join(placeholders)}" if placeholders else "")
+        relay_bot_message(to, summary, msg_id)
+        return msg_id
 
     # --- groups (DEC-125): only njt/groups.py calls these ------------------------------------------
 

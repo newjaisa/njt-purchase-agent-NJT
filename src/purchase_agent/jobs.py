@@ -59,8 +59,8 @@ from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
 from purchase_agent.njt.decide import (AUTONOMY, CONTROL, ESCALATIONS, FAQ_COLUMNS, FAQ_TAB, WINNING, GROUP_UNLISTED, LOTS,
-                                       NEEDS_REPLY, NEWEST_FIRST, NOTES,
-                                       PAST_REPLIES, PAST_STATUSES, PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
+                                       NEEDS_REPLY, NOTES,
+                                       PENDING_REPLIES, PUSHES, RENAMED, TABS, TRADER_DROPDOWNS, TRADER_GROUP_TICKS,
                                        TRADER_GROUPS, TRADER_GROUPS_TAB, TRADER_TICKS, TRADERS, channel_of, route)
 from purchase_agent.njt.extract import (draft_reply, interpret, pick_faq, read_buyer_note, read_memory, read_note_facts,
                                        read_profile)
@@ -221,7 +221,68 @@ class Jobs:
         records += self.upload_media()
         records += self.upload_quotations()
         self.took["uploads"] = time.monotonic() - mark
+        self._safely("erp sync", lambda: self._sync_erp_messages(records))
         return records
+
+    def _sync_erp_messages(self, records: list[Record] | None = None) -> None:
+        from purchase_agent.njt import erp_sync
+        from purchase_agent.njt.decide import TRADER_GROUPS_TAB
+
+        traders = getattr(self, "_traders", None) or list((getattr(self.talk, "traders", None) or {}).values()) if isinstance(getattr(self.talk, "traders", None), dict) else (getattr(self, "_traders", None) or [])
+        trader_groups = list(getattr(self.talk, "group_rows", None) or [])
+        sheet = getattr(self, "sheet", None)
+        if not trader_groups and sheet and hasattr(sheet, "rows"):
+            try:
+                trader_groups = sheet.rows(TRADER_GROUPS_TAB) or []
+            except Exception:
+                trader_groups = []
+
+        reviews: list[dict] = []
+        for rec in (records or []):
+            d = rec.model_dump() if hasattr(rec, "model_dump") else dict(rec)
+            out_val = str(d.get("outcome") or "").lower()
+            if out_val in ("needs_human", "escalated"):
+                reviews.append({
+                    "review_type": "Escalation",
+                    "phone_number": str(d.get("trader_phone") or d.get("chat_id") or ""),
+                    "reason": str(d.get("reason") or out_val),
+                    "summary": str(d.get("item") or d.get("config") or ""),
+                    "channel": "WhatsApp",
+                })
+        if hasattr(self.store, "pending_replies"):
+            try:
+                for pr in (self.store.pending_replies() or []):
+                    reviews.append({
+                        "review_type": "Approval",
+                        "phone_number": str(pr.get("chat_id") or pr.get("trader_phone") or ""),
+                        "reason": str(pr.get("reason") or "Pending reply approval"),
+                        "summary": str(pr.get("summary") or ""),
+                        "draft_text": str(pr.get("text") or pr.get("draft_text") or ""),
+                        "channel": "WhatsApp",
+                    })
+            except Exception:
+                pass
+
+        out = erp_sync.run_shadow_mirror(
+            self.s,
+            self.store,
+            records=records,
+            traders=traders,
+            trader_groups=trader_groups,
+            reviews=reviews or None,
+        )
+        msgs = out.get("messages") or {}
+        if isinstance(msgs, dict) and msgs.get("pushed"):
+            self.counts["erp messages synced"] += msgs["pushed"]
+        recs = out.get("records") or {}
+        if isinstance(recs, dict) and recs.get("synced"):
+            self.counts["erp offers mirrored"] += recs["synced"]
+        tgs = out.get("trader_groups") or {}
+        if isinstance(tgs, dict) and tgs.get("synced"):
+            self.counts["erp groups mirrored"] += tgs["synced"]
+        revs = out.get("reviews") or {}
+        if isinstance(revs, dict) and revs.get("synced"):
+            self.counts["erp reviews mirrored"] += revs["synced"]
 
     def process_events(self, now: datetime) -> list[Record]:
         records: list[Record] = []
@@ -280,8 +341,8 @@ class Jobs:
                 continue
             for m in items:
                 if not isinstance(m, Message) or m.direction != "inbound" or self._alert_message(m) or \
-                        (m.chat_id or "").startswith(GROUP):
-                    continue  # a group's message is read by the loop, once the Trader Groups rows tell buyers apart
+                        (m.chat_id or "").startswith(GROUP) or not self._is_known_trader(m):
+                    continue  # a group's message is read by the loop; unknown DM numbers go to Chatwoot only
                 self.store.add_message(m)  # so each message's context holds the ones before it
                 if self.store.has_records(m.message_id):
                     continue
@@ -315,8 +376,8 @@ class Jobs:
         c = self._memory_cfg()
         if c.get("enabled"):
             return self.store.chat_context(m.chat_id, m.sent_at, float(c.get("context_hours", 48)),
-                                           int(c.get("context_max", 50)), int(c.get("context_min", 6)), m.message_id)
-        return self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id)  # DEC-253: its second too
+                                           int(c.get("context_max", 50)), int(c.get("context_min", 6)))
+        return self.store.chat_messages(m.chat_id, m.sent_at, self.window)
 
     def _background(self, m: Message) -> str | None:
         """With memory on: the trader's memory card and the chat's open offers, for the reader; None while off (the
@@ -521,8 +582,7 @@ class Jobs:
 
     def _pick_faq(self, m: Message, asked: str, questions: list[str]) -> int | None:
         """The FAQ row (its position in `questions`) that answers the trader's question, or None (26 Nov)."""
-        n = pick_faq(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id), asked,
-                     questions).parsed.faq
+        n = pick_faq(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, self.window), asked, questions).parsed.faq
         return n - 1 if n and 1 <= n <= len(questions) else None
 
     def _carry(self, m: Message, r: dict, offer: dict) -> dict | None:
@@ -558,7 +618,22 @@ class Jobs:
                        metrics={"seconds": round(time.monotonic() - started, 2)})
         return records
 
+    def _is_known_trader(self, m: Message) -> bool:
+        """True if this message belongs to a known trader/supplier (in Sheet or ERP depending on mode), a group, or NJT staff."""
+        if (m.chat_id or "").startswith(GROUP):
+            return True
+        if _digits(m.sender_phone) in self.staff or _digits(m.chat_id) in self.staff:
+            return True
+        traders = getattr(self.talk, "traders", None)
+        if not traders and not getattr(self.talk, "sheet_read", False):
+            return True
+        phone = _digits(m.chat_id)
+        return bool(phone and traders and phone in traders)
+
     def _inbound_inner(self, m: Message) -> list[Record]:
+        if not self._is_known_trader(m):
+            self.counts["unknown supplier (manual in Chatwoot)"] += 1
+            return []
         self.counts["inbound messages"] += 1
         m, fetched = self._prepare(m)
         read = self._read.pop(m.message_id, None)  # read ahead with others (DEC-059), or read now
@@ -615,7 +690,7 @@ class Jobs:
         phone = _digits(m.sender_phone or m.chat_id)
         try:
             push = self.pushes.push_for(m)
-            result = read_profile(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, 4, m.message_id),
+            result = read_profile(self.pipe.llm, m, self.store.chat_messages(m.chat_id, m.sent_at, 4),
                                   push["summary"] if push else None)
         except Exception:
             self.counts["trader profile read failed"] += 1
@@ -774,7 +849,7 @@ class Jobs:
     def _late_list(self, m: Message) -> list[Record]:
         """A stock list whose download failed at first: read now, as on receipt (spec §13). Its caption was read then."""
         try:
-            listed = self.pipe.document(m, self.store.chat_messages(m.chat_id, m.sent_at, self.window, m.message_id))
+            listed = self.pipe.document(m, self.store.chat_messages(m.chat_id, m.sent_at, self.window))
         except Exception:  # the list stays linked for a buyer (Escalations)
             self.counts["late lists not read"] += 1
             return []
@@ -811,8 +886,7 @@ def output_sheet(s: Settings) -> GoogleSheet | None:
         raise SystemExit("GOOGLE_SA_JSON isn't set in .env (or run with --no-sheet)")
     path = Path(key) if Path(key).is_absolute() else ROOT / key
     if (out["google_sheet_id"], str(path)) not in _SHEETS:
-        _SHEETS[(out["google_sheet_id"], str(path))] = GoogleSheet(out["google_sheet_id"], path, out.get("header_row", 1),
-                                                                   newest_first=NEWEST_FIRST)
+        _SHEETS[(out["google_sheet_id"], str(path))] = GoogleSheet(out["google_sheet_id"], path, out.get("header_row", 1))
     return _SHEETS[(out["google_sheet_id"], str(path))]
 
 
@@ -856,10 +930,6 @@ def forget_sheets() -> None:
     deleted) and rewrites the summary rows."""
     _SHEETS.clear()
     _SUMMARIES.clear()
-
-
-PAST_EVERY = 3600  # seconds between moves of finished rows to Past Replies (DEC-242): each move reads the tab
-_PAST_MOVED: dict[str, float] = {}  # when this process last looked
 
 
 def _summary_due(tab: str, content) -> bool:
@@ -912,7 +982,7 @@ def _set_trader(sheet: GoogleSheet, chat: str, values: dict) -> bool:
         if _groups_on():
             sheet.set_where(TRADER_GROUPS_TAB, "group_id", lambda v, g=chat[len(GROUP):]: str(v or "").strip() == g, values)
         return True
-    return bool(sheet.set_where("Traders", "phone", lambda v: guardrails.person_number(v) == chat, values))  # DEC-252
+    return bool(sheet.set_where("Traders", "phone", lambda v: _digits(v) == chat, values))
 
 
 def _groups_on() -> bool:
@@ -1013,8 +1083,7 @@ def apply_sheet(tabs: dict[str, list[dict]], talk: Conversation) -> list[dict]:
         except Exception as e:
             talk.counts[f"memory: buyer notes failed: {type(e).__name__}"] += 1
             capture.record("error", payload={"where": "buyer notes", "error": f"{type(e).__name__}: {e}"[:300]})
-    talk.traders = {guardrails.person_number(r.get("phone")): r for r in tabs["Traders"]  # DEC-252: "98111 22222" is
-                    if guardrails.person_number(r.get("phone"))}                          # 919811122222, as WhatsApp says
+    talk.traders = {_digits(r.get("phone")): r for r in tabs["Traders"] if _digits(r.get("phone"))}
     talk.group_rows = tabs.get(TRADER_GROUPS_TAB) or []  # DEC-125
     groups = [r for r in talk.group_rows if str(r.get("group_id") or "").strip()]
     talk.traders.update({f"{GROUP}{str(r['group_id']).strip()}": r for r in groups})
@@ -1033,13 +1102,11 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
     """An output spreadsheet, every tab the agent uses in the order buyers read them (outputs.tabs), before the
     first write: a note on top saying what the tab is for, headers, row keys hidden, checkboxes, and the Control row
     with sending off (a person turns it on). Tabs with an older name are renamed first, their rows kept (26 Oct).
-    Run again on a set-up sheet, it changes only what is missing. The logs (NEWEST_FIRST) still oldest first are
-    turned round to newest on top (DEC-245): run it with the agent stopped."""
+    Run again on a set-up sheet, it changes only what is missing."""
     done = [f"renamed {old} to {new}" for old, new in RENAMED.items() if sheet.rename(old, new)]
     tabs = [*((t.name, (*t.columns, *t.buyer_columns), True, ("resolved",) if t.name == "Escalations" else ())
               for t in TABS),
             (PENDING_REPLIES.name, (*PENDING_REPLIES.columns, *PENDING_REPLIES.buyer_columns), True, ("approve",)),
-            (PAST_REPLIES.name, (*PAST_REPLIES.columns, *PAST_REPLIES.buyer_columns), True, ()),  # DEC-242
             (NEEDS_REPLY.name, (*NEEDS_REPLY.columns, *NEEDS_REPLY.buyer_columns), True, ("handled",)),
             ("Traders", TRADERS, False, TRADER_TICKS),
             (FAQ_TAB, FAQ_COLUMNS, False, ("active",)),
@@ -1050,7 +1117,6 @@ def setup_sheet(sheet: GoogleSheet) -> list[str]:
             (CONTROL.name, (*CONTROL.columns, *CONTROL.buyer_columns), True, ("sending_enabled",))]
     dropdowns = {"Traders": TRADER_DROPDOWNS, TRADER_GROUPS_TAB: TRADER_DROPDOWNS}
     done += sheet.prepare([(*t, NOTES.get(t[0], ""), dropdowns.get(t[0], {}), COLUMN_NOTES.get(t[0], {})) for t in tabs])
-    done += [f"{tab}: rows turned round, newest on top" for tab in NEWEST_FIRST if sheet.newest_on_top(tab)]  # DEC-245
     if not sheet.rows(CONTROL.name):
         sheet.upsert(CONTROL.name, [{"control": "agent", "sending_enabled": False}], CONTROL.columns, CONTROL.buyer_columns)
         done.append("Control row added, sending off")
@@ -1172,22 +1238,10 @@ def sync_sheet(s: Settings, store: Store, sheet: GoogleSheet, warning: str) -> N
                  "status": plain.send_status(d["status"]), "detail": plain.clean(d["detail"]),
                  "offers": ", ".join(d["offer_ids"]), "approve": False,
                  "edited_text": "", "channel": channel_of(d["chat_id"])} for d in drafts]
-        moved = {d["reply_id"] for d in drafts if d.get("archived_at")}  # its row is on Past Replies now (DEC-242)
-        if waiting := [r for r in rows if r["reply_id"] not in moved]:
-            res = write(PENDING_REPLIES.name, waiting, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
-            if res.added and not res.existing:
-                sheet.checkbox(PENDING_REPLIES.name, "approve")
-        if done := [r for r in rows if r["reply_id"] in moved]:
-            write(PAST_REPLIES.name, done, PAST_REPLIES.columns, PAST_REPLIES.buyer_columns)
+        res = write(PENDING_REPLIES.name, rows, PENDING_REPLIES.columns, PENDING_REPLIES.buyer_columns)
+        if res.added and not res.existing:
+            sheet.checkbox(PENDING_REPLIES.name, "approve")
         store.mark_outgoing_synced([d["reply_id"] for d in drafts])
-    hours = s.outputs.get("past_replies_after_hours")  # DEC-242: finished rows, a day on, to Past Replies, hourly
-    if hours and time.monotonic() - _PAST_MOVED.get("at", -PAST_EVERY) >= PAST_EVERY:
-        if stale := store.outgoing_to_archive(datetime.now(timezone.utc) - timedelta(hours=hours), PAST_STATUSES):
-            n = sheet.move_rows(PENDING_REPLIES.name, PAST_REPLIES.name, stale, PAST_REPLIES.columns,
-                                PAST_REPLIES.buyer_columns)
-            store.archive_outgoing(stale)
-            print(f"sheet tab {PAST_REPLIES.name}: {n or 0} rows moved from {PENDING_REPLIES.name}")
-        _PAST_MOVED["at"] = time.monotonic()
     if pending:
         rows = route(pending)
         for t in TABS:
@@ -1337,23 +1391,31 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
         watched = [f"the webhook watch failed ({type(e).__name__})"]
     if watched:
         warning = " | ".join(w for w in (warning, *[f"Webhooks: {w}" for w in watched]) if w)
-    if reading := watchdog.reading_warning(s):  # DEC-239: AI calls failing (a warning only)
-        warning = " | ".join(w for w in (warning, f"AI readings: {reading}") if w)
     key = get_secrets().openai_api_key
     if not key and (store.count_pending() or store.uncovered_inbound()):  # processing now would make every offer needs_human
         raise SystemExit("OPENAI_API_KEY isn't set: events left pending")
 
     def pipeline() -> Pipeline:
         demand_file, paths = sources.demand_path(s), sources.pricing_paths(s)
+        demand_obj = (
+            erp_sync.fetch_erp_demand(s)
+            if use_erp_primary
+            else (_loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None)
+        )
         return Pipeline(s, _loaded("pricing", paths, lambda: PriceTemplate.load(s.pricing, *paths)),
                         _llm(s, key.get_secret_value()),
-                        _loaded("demand", [demand_file], lambda: Demand.load(demand_file, s.demand)) if demand_file.exists() else None,
+                        demand_obj,
                         check_specs=True, erp=erp_pricing.shared(s))
 
+    from purchase_agent.njt import erp_sync
+    use_erp_primary = erp_sync.get_bot_data_source(s) == "ERP Primary"
     jobs = Jobs(s, store, channel(s), pipeline, media_folder(s))
     lap("start")
     with ThreadPoolExecutor(1) as pool:  # the sheet is read while the messages are read (DEC-070)
-        reading = pool.submit(_timed, fetch_sheet, sheet) if sheet else None
+        if use_erp_primary:
+            reading = pool.submit(_timed, erp_sync.fetch_erp_tabs, s)
+        else:
+            reading = pool.submit(_timed, fetch_sheet, sheet) if sheet else None
 
         def approvals() -> list[dict]:
             if not reading:
@@ -1372,14 +1434,14 @@ def run_once(s: Settings, no_sheet: bool = False) -> str:
     took.pop("_run")
     took.update(jobs.took)  # loading NJT's files, reading, replies
     summary = f"run: {dict(jobs.counts)}; records: {len(records)} {dict(Counter(r.outcome for r in records))}"
-    if sheet and _groups_on() and jobs.talk.sheet_read and hasattr(jobs.ch, "answer_join_requests"):
+    if sheet and not use_erp_primary and _groups_on() and jobs.talk.sheet_read and hasattr(jobs.ch, "answer_join_requests"):
         try:  # DEC-125: new groups' links, join requests (Meta waits for an answer), members joining
             if done := trader_groups.apply_events(sheet, jobs.ch, store, datetime.now(timezone.utc), jobs.talk.group_rows,
                                                   s.groups.get("approve_listed_joins", True)):
                 print(f"groups: {dict(done)}")
         except Exception as e:  # the events stay: the next pass tries again
             print(f"groups: couldn't act on the group events ({_why(e)}); the next run tries again")
-    if sheet:
+    if sheet and not use_erp_primary:
         try:
             sync_sheet(s, store, sheet, warning)
         except Exception as e:  # records and drafts stay unsynced: the next run writes them
@@ -1412,7 +1474,7 @@ def main() -> None:
         if not key:
             raise SystemExit("GOOGLE_SA_JSON isn't set in .env")
         sheet = GoogleSheet(args.setup_sheet, Path(key) if Path(key).is_absolute() else ROOT / key,
-                            get_settings().outputs.get("header_row", 1), newest_first=NEWEST_FIRST)
+                            get_settings().outputs.get("header_row", 1))
         print("\n".join(setup_sheet(sheet)) or "every tab was already there")
         return
     if not args.once:

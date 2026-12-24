@@ -13,3 +13,5 @@ __pycache__/
 .idea/
 #TODO:commit relevant docs
 .docs/
+.env.*
+*.bak*

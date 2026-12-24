@@ -192,6 +192,7 @@ class Secrets(BaseSettings):
     erp_username: SecretStr | None = None
     erp_password: SecretStr | None = None
     erp_mcp_api_key: SecretStr | None = None  # NJT's internal MCP key: the ERP's pricing API takes it too (DEC-209)
+    whatsapp_inbox_relay_key: SecretStr | None = None  # X-NJ-Relay-Key for nj_features.whatsapp_inbox bridge
 
 
 @lru_cache(maxsize=1)
