@@ -55,6 +55,7 @@ from purchase_agent.core.store import Event, Store
 from purchase_agent import watchdog
 from purchase_agent.njt import erp_pricing, guardrails, holidays, memory, plain, po_tracking, profiles, replies, sources
 from purchase_agent.njt.alerts import Alerts
+from purchase_agent.njt.excess import Excess
 from purchase_agent.njt.conversation import ACTIVE, EVERY_SEND, Conversation
 from purchase_agent.njt import groups as trader_groups
 from purchase_agent.njt.column_notes import COLUMN_NOTES
@@ -160,6 +161,7 @@ class Jobs:
         self.talk.requote = lambda m, lot, rows: self.pipe.requote(m, lot, rows)  # pictures of one list (DEC-225)
         self.talk.assume = self._assume  # details unanswered after the asks, assumed and priced (DEC-117)
         self.alerts = Alerts(s, store, ch)
+        self.excess = Excess(s, store, ch, self.talk, lambda: self.pipe.llm, self._excess_records)  # EXI (19 Dec)
         self.now = datetime.now(IST)
         self.window = s.extraction.previous_messages_context
         self.staff = {_digits(n) for n in s.channel.get("njt_staff_numbers") or []}
@@ -213,7 +215,7 @@ class Jobs:
         self._safely("buyer notes", self._note_facts, now)  # DEC-217
         if self.talk.sheet_read:  # after everything this run escalated or drafted (DEC-049)
             self.alerts.tick(now, self.talk.sending_enabled)
-        for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts):
+        for counts in (self.talk.counts, self.pushes.counts, self.alerts.counts, self.excess.counts):
             self.counts.update(counts)
             counts.clear()
         self.took["replies"] = time.monotonic() - mark
@@ -347,6 +349,8 @@ class Jobs:
                 if self.store.has_records(m.message_id):
                     continue
                 m, fetched = self._prepare(self.store.get_message(m.message_id) or m)
+                if self.excess.claims(m, self.now):
+                    continue  # a reply to NJT's excess list: never the purchase reader (njt/excess.py)
                 if fetched:  # a file still only at the provider: the loop tries again, then reads it
                     todo.append((m, self._context(m), self._asked(m.chat_id), self._background(m), self._standing(m)))
         if not todo:
@@ -636,6 +640,14 @@ class Jobs:
             return []
         self.counts["inbound messages"] += 1
         m, fetched = self._prepare(m)
+        if self.excess.on:  # EXI: a reply to NJT's excess spares list goes to ERP, not to the purchase agent
+            try:
+                handled = self.excess.handle(m, self.now)
+            except Exception as e:  # recorded for a person, never dropped
+                handled = self._excess_records(m, "needs_human", f"excess list reply failed: {type(e).__name__}: {e}"[:300])
+            if handled is not None:
+                self._read.pop(m.message_id, None)
+                return handled
         read = self._read.pop(m.message_id, None)  # read ahead with others (DEC-059), or read now
         try:
             if isinstance(read, Exception):
@@ -660,6 +672,14 @@ class Jobs:
             self.counts["conversation failed"] += 1
             return [r.model_copy(update={"flags": _with_flag(r.flags, f"conversation_failed: {type(e).__name__}")})
                     for r in records]
+
+    def _excess_records(self, m: Message, status: str, reason: str) -> list[Record]:
+        """EXI: a reply to NJT's excess list still gets its record (coverage): never an offer to the purchase side;
+        what came of it in `reason`, flagged excess_quote."""
+        from purchase_agent.njt import excess
+        r = Record(**self.pipe._base(m, "-exi"), model=self.s.llm.model, prompt_version=excess.PROMPT_VERSION,
+                   status=status, reason=reason[:300], flags="excess_quote")
+        return [self.pipe.decided(r)]
 
     def _unlisted_trader(self, m: Message, records: list[Record]) -> None:
         """DEC-222 (25-30 Nov: 26 of 41 offer threads came from 5 numbers on no row of the Traders tab, which the agent

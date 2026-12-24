@@ -178,3 +178,21 @@ Body:
 | {{1}} | the day | 18 Oct |
 | {{2}} | its numbers | 42 offer items, 6 Winning, 3 Lost, 5 escalated, 81% handled by the agent |
 | {{3}} | the purchase sheet's link | https://docs.google.com/spreadsheets/d/… |
+
+## 7. `njt_excess_list` (NJT selling its excess spares, EXI, DEC-234)
+
+**Not approved yet.** Create it in WhatsApp Manager (Message templates > Create): `purchase_agent.njt.templates --submit` doesn't submit it, because a document header needs a sample file uploaded through Meta's resumable upload. Expected category: marketing (it offers goods for sale). Language: English (`en`). Until it is approved, a trader outside the 24 hours gets the list by email only (ERP falls back).
+
+Header: **Document** (sample: any small `.xlsx`, e.g. `NewJaisa-Excess-sample.xlsx`). The agent sends the trader's own Excel in it.
+
+Body:
+> Hi {{1}}, NewJaisa has {{2}} excess spare parts for you this week, tested, with a 7-day DOA replacement. The list is attached. Reply here with item number, quantity and your price per piece, one item per line (for example 3 20 900), or fill your prices on this link: {{4}}. Prices valid till {{3}}. Orders are processed first come, first served.
+
+Footer: `Reply STOP to stop these messages`
+
+| Variable | Meaning | Sample |
+|---|---|---|
+| {{1}} | the supplier's name | Invented Spares Co |
+| {{2}} | number of items on their list | 18 |
+| {{3}} | valid till | Tue 22 Dec |
+| {{4}} | their own price link | https://erp.newjaisa.com/excess_offer?token=… |

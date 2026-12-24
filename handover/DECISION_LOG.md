@@ -257,3 +257,9 @@ The code's comments cite the decision behind a rule (`DEC-…`). This page lists
 | DEC-128 | A row of a stock list never gets a sheet row of its own: the lot's row and its quotation carry it. | `njt/decide.py` |
 | DEC-147 | Every shared tab ends with a `channel` column: DM or Group. | `njt/decide.py`, `pipeline.py` |
 | DEC-174 | The Offers Log shows NJT's target at both grades for every offer the engine can price: for the buyer only, never compared or sent. | `pipeline.py` |
+
+## Selling NJT's excess spares (EXI)
+
+| Decision | Rule | Where |
+|---|---|---|
+| DEC-234 | NJT's excess spares list (ERP's weekly Excess Sales RFQ) goes on the purchase number: ERP posts it to `/erp/send` with an `excess` block and the trader's Excel; inside the 24 hours the file and ERP's text, outside them the approved template `njt_excess_list` (document header). While a list is open in a chat, a reply quoting it, our Excel sent back, or numbered lines ("3 20 900") is read by code (a quoted reply in words by prompt `excess_reply_v1`, its prices only as the trader wrote them) and goes to ERP's `excess.agent_api.submit_quote`, never to the purchase reader; ERP decides every price and the agent sends ERP's answer through the sending locks (both kill switches, test numbers, staff, a buyer's takeover, the 24 hours). Off until `excess.enabled`. | `njt/excess.py`, `webhook/app.py`, `jobs.py` |
