@@ -66,6 +66,7 @@ from purchase_agent.core.store import Store
 from purchase_agent.njt import guardrails, holidays, lots, memory, plain, replies
 from purchase_agent.njt.extract import ExtractedItem
 from purchase_agent.njt.vocabulary import MODEL_FAMILIES, CpuTier
+from purchase_agent.njt import gst
 from purchase_agent.njt.decide import BAREBONE, ESCALATIONS, LOST, OFFERS_LOG, WINNING, deal_terms
 
 OPEN, WINNING_PENDING, LOST_STATUS, ESCALATED, HUMAN, SUPERSEDED, CLOSED = (
@@ -93,7 +94,8 @@ ANSWERS = {
     "condition": ("condition_norm", "grade_a | grade_b | as_is | mixed"), "working": ("working", "working | not_working"),
     "screen_in": ("screen_in", "inches, a number"), "touch": ("touch", "touch | non_touch | mixed"),
     "gpu_gb": ("gpu_gb", "GB of dedicated graphics, a number; 0 = none"), "price_kind": ("price_kind", "per_unit | lot"),
-    "gst_terms": ("gst_terms", "plus_gst | incl_gst | cash"), "qty": ("qty", "pieces, a whole number"),
+    "gst_terms": ("gst_terms", "plus_gst | plus_gst_9 | plus_gst_18 | incl_gst | cash"),
+    "gst_rate": ("gst_terms", "plus_gst_9 | plus_gst_18 | incl_gst | cash"), "qty": ("qty", "pieces, a whole number"),
     "price": ("price_text", "the price as written"),
 }
 WHOLE = {"cpu_gen", "qty", "gpu_gb"}
@@ -389,7 +391,7 @@ def _spreads(r: dict, offers: list[dict], text: str | None) -> bool:
     return len({_model_key(o["record"]) or replies.label(o["record"]) for o in offers}) <= 1
 
 
-ANSWER_FIELDS = {"condition": "condition_norm", "price": "unit_price_inr"}  # a question's key: the reader's field
+ANSWER_FIELDS = {"condition": "condition_norm", "gst_rate": "gst_terms", "price": "unit_price_inr"}  # a question's key: the reader's field
 
 
 def _answers(r: dict, field: str) -> bool:
@@ -1026,6 +1028,10 @@ class Conversation:
         """A reply that didn't settle the agent's questions, read once more for what it means (DEC-076), for every
         question still open (DEC-084). True when that settled something and the offer moved on."""
         fields = [p for k in keys for p in sorted(_lacking(o["record"], k)) if p in ANSWERS]
+        if "gst_rate" in fields and self.carry:  # "18%" is read by code, before any AI call (PUR-CR-024)
+            told = {gst.rate(m.text, asked=True) for m in replied} - {None}
+            if len(told) == 1 and self._apply(o, replied[-1], {"gst_terms": f"plus_gst_{told.pop()}"}):
+                return True
         row = self.store.outgoing_by_id(st["reply_id"]) if st.get("reply_id") else None
         if not (fields and row and self.carry):
             return False

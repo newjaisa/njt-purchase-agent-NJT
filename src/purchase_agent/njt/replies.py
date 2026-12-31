@@ -73,6 +73,7 @@ QUESTIONS = {
     "price_kind": {"en": ["Is that rate per piece or for the whole lot?"], "hi": ["Ye rate per piece hai ya poore lot ka?"]},
     "gst_terms": {"en": ["GST included, GST extra, or cash?"],  # plainer than "+ GST, incl. GST or cash"
                   "hi": ["GST include hai, GST extra hai, ya cash?"]},
+    "gst_rate": {"en": ["Is the GST extra 9% or 18%?"], "hi": ["GST extra 9% hai ya 18%?"]},  # PUR-CR-024
     "qty": {"en": ["How many pcs?", "How many pieces do you have?"], "hi": ["Kitne pcs hain?"]},  # never blocks the offer
 }
 # The same question, worded for what the trader wrote (all the items asked about share it)
@@ -92,8 +93,8 @@ YOUR_LIST = {"en": "(for the items in your list)", "hi": "(list ke items ke liye
 # DEC-193 (20 Nov: "3080 | 5080 | 7080, i3 / i5" read as six offers, all six named in every question): more than
 # LIST_NAMED items of one message, named once as theirs; no count (a bare number could read as a price)
 YOUR_MESSAGE = {"en": "(for the models in your message)", "hi": "(aapke message ke models ke liye)"}
-GST_WORDS = {"en": {"plus_gst": " + GST", "incl_gst": " incl. GST", "cash": " cash"},
-             "hi": {"plus_gst": " + GST", "incl_gst": " GST ke saath", "cash": " cash"}}
+GST_WORDS = {"en": {"plus_gst": " + GST", "plus_gst_9": " + GST", "plus_gst_18": " + GST", "incl_gst": " incl. GST", "cash": " cash"},
+             "hi": {"plus_gst": " + GST", "plus_gst_9": " + GST", "plus_gst_18": " + GST", "incl_gst": " GST ke saath", "cash": " cash"}}
 TAX_PAID = " taxpaid"  # DEC-240: GST included, in the words of a trader who writes "tp" or "tax paid"
 SAYS_TAX_PAID = re.compile(r"\btax\s*-?\s*paid\b|\d\s*k?\s*(?:/-)?\s*t\.?p\b\.?", re.I)  # "3350 tp", "17.5k tp", "tax paid"
 SAYS_INCL_GST = re.compile(r"\bincl(?:\.|uding|usive)?\s*(?:of\s*)?gst\b|\bwith\s*gst\b|\bgst\s*(?:incl|inclusive|included)\b"

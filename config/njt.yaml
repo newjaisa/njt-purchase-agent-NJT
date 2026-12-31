@@ -71,7 +71,9 @@ pricing:
   cash_gst_factor: 1.09               # DEC-054 (NJT, 23 Oct): a cash price counts at × 1.09 against the GST-inclusive quote ("15K cash" = 16,350), so the cash target = quote ÷ 1.09. Was ÷ 1.18, the master's GST % (DEC-020)
   gst_compare_divisors:               # DEC-020: divide the trader's price by this before comparing with the cash target
     cash: 1.0                         # cash X: X against quote ÷ 1.09, i.e. X × 1.09 against the quote
-    plus_gst: 1.0                     # "X + gst": like cash while traders bill 9% (TBC)
+    plus_gst: 1.0                     # "X + gst", 9% or 18% not told yet: asked (ask_gst_rate), not compared until told
+    plus_gst_9: 1.0                   # "X + GST 9%": X × 1.09 against the quote, the same as cash
+    plus_gst_18: 0.923729             # "X + GST 18%": X × 1.18 against the quote, i.e. 1.09 / 1.18 (PUR-CR-024, Vishesh, 31 Dec)
     incl_gst: 1.09                    # "X incl gst": X against the quote as it is; keep equal to cash_gst_factor
     unknown: 1.0                      # treated as cash, flagged gst_terms_assumed_cash
   priced_brands: all                  # DEC-214 (29 Nov): every brand, at the same formula (the template has no brand term: an Acer i5 8th gets a Dell's price); was [Dell, HP, Lenovo], other brands Ask NJT. Apple only through extras.mac, Chromebooks through extras
@@ -85,6 +87,7 @@ pricing:
     mac: true                         # base CP × the template's Mac factor; Apple-silicon Macs → Ask NJT
     chromebook: true                  # base CP × the template's Chromebook factor
   ask_gst_terms: true                 # ask traders "cash or GST bill?" when unstated
+  ask_gst_rate: true                  # PUR-CR-024 (Vishesh, 31 Dec): "900+" or "GST extra" without a rate: ask 9% or 18%. false: compared as before
   ram_type_rule: sheet_gen_rule       # legacy engine only
   below_8th_untyped_ram: price_both_then_ask  # legacy engine only
   storage_512_label: ssd_when_ssd_or_unknown   # legacy engine only
@@ -134,7 +137,7 @@ decide:
     screen_in: 14                     # inches, when the model's specs (the web check) don't give one size
     ram_gb: 0                         # no RAM: the template's NO RAM row
     storage_gb: 0                     # no SSD/HDD: the template's no-drive row
-    gst_terms: cash                   # the conservative one (DEC-054)
+    # gst_terms is not assumed any more (PUR-CR-024, Vishesh, 31 Dec: "if in doubt ask, don't assume"): not answered, a person
     condition: as_is                  # DEC-119: the grade, As Is (the lower target)
     which_model: none                 # DEC-210: the model not given after its one ask: the engine prices it as it is
   max_idle_replies: 2                # DEC-084: replies in a row that settle none of our questions; then the asking stops, as above
@@ -142,10 +145,10 @@ decide:
   # One question covers every item lacking that detail. Each is asked once. Asks don't count toward DEC-025's cap.
   ask_max_questions_per_message: 2
   ask_together: [[screen_in, touch], [condition, working]]  # one question each: "Screen size? And touch or non-touch?"; DEC-064: "Grade A or as-is? And are all pieces working?". The Grade A checks go one per message (DEC-069)
-  ask_first: [which_model, price, price_kind, condition, working, gst_terms, qty]  # DEC-210: the model with them, when none was named (ERP pricing on). DEC-154 (20 Nov): the deal-breakers, asked first: the rate (per piece or the lot), grade and working, GST, quantity. The rest (processor, RAM, storage, screen, touch, graphics card, the Grade A checks) once these went: the next message asks what is left of them and everything else. [] = everything in one message (DEC-084)
+  ask_first: [which_model, price, price_kind, condition, working, gst_terms, gst_rate, qty]  # DEC-210: the model with them, when none was named (ERP pricing on). DEC-154 (20 Nov): the deal-breakers, asked first: the rate (per piece or the lot), grade and working, GST, quantity. The rest (processor, RAM, storage, screen, touch, graphics card, the Grade A checks) once these went: the next message asks what is left of them and everything else. [] = everything in one message (DEC-084)
   ask_first_unnamed: [device_type, brand, cpu_tier]  # DEC-154: with the deal-breakers when the offer names no model or brand: what the item is
   ask_quantity: true                  # DEC-056: "How many pcs?" after the missing details, before a counter; it never holds the offer back as incomplete
-  ask_order: [price, which_model, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms]  # deal-breakers first; DEC-064: DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
+  ask_order: [price, which_model, device_type, brand, cpu_tier, cpu_gen, ram_gb, ram_type, storage_gb, storage_type, condition, working, paint_raw, display_raw, battery_raw, screen_in, touch, gpu_gb, price_kind, gst_terms, gst_rate]  # deal-breakers first; DEC-064: DEC-027's Grade A checks right after the grade and working, one per message (DEC-069)
   lost_after_hours: 48               # No reply after a counter → Lost (no_reply)
   reopen_within_hours: 24            # DEC-071 (TBC): a new price naming no item, with no open offer, reopens the trader's latest offer if it was last discussed within this many hours; an older one: the agent asks whether the price is for it or a new offer
 
@@ -533,4 +536,4 @@ groups:                               # DEC-125: the agent in traders' WhatsApp 
   list_template: njt_group_list       # DEC-146 (19 Nov): a group's requirement message, njt_group_list_<n>: text only (Meta sends no buttons to a group), one numbered line each, the group's own wording; null: the one-line templates above
 
 versions:
-  pipeline_version: "0.111.4"             # on every record, with the model, prompt version and config hash
+  pipeline_version: "0.112.0"             # on every record, with the model, prompt version and config hash

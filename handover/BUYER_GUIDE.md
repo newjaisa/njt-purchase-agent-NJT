@@ -23,6 +23,10 @@ Check these tabs a few times a day, in this order. In each, the newest row is on
 
 The **Offers Log** has every offer, whatever happened to it: its outcome, status, flags (anything assumed or unusual, in words), NJT's target at both grades, and `price_source` (whose price the target is).
 
+**When the ERP is in charge** (Purchase Settings, Bot Data Source = ERP Primary) the same work is in the ERP, not in the Sheet: approve messages in **Agent Review** (Approve, or Edit & Approve), see every price we offered and what the trader said on the **Purchase Bid**, and make an offer for a full lot in the bid's **Our Offer for the Full Lot**. An accepted price waits on the bid for your approval. With *Sheets + ERP Mirror* the ERP only shows it: keep approving in the Sheet.
+
+**GST:** when a trader writes "900+" or "GST extra", the agent asks whether it is 9% or 18% and compares only once it knows.
+
 ## 2. Talking to a trader yourself
 
 - **For a quick reply, just answer from the WhatsApp Business app.** The agent stops in that chat for 30 minutes, and the trader's open offers become yours: it won't come back to them. A new offer within 3 hours of your last message is yours too. The agent records it and asks nothing.
