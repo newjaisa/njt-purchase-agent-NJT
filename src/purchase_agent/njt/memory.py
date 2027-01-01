@@ -33,7 +33,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SUBJECTS = {"profile": {"language", "city", "prefers_calls", "other_number", "best_time"},
             "terms": {"gst_terms", "grade", "sells_as"}}
 VALUES = {("profile", "language"): {"english", "hinglish", "hindi"}, ("profile", "prefers_calls"): {"yes", "no"},
-          ("terms", "gst_terms"): {"plus_gst", "incl_gst", "cash"}, ("terms", "grade"): {"grade_a", "as_is"},
+          ("terms", "gst_terms"): {"plus_gst", "plus_gst_9", "plus_gst_18", "incl_gst", "cash"}, ("terms", "grade"): {"grade_a", "as_is"},
           ("terms", "sells_as"): {"single", "lots", "both"}, ("deals", "left_business"): {"yes"}}
 KIND_VALUES = {"deals": {"deals_in", "not_in", "only"}, "stock": {"has", "none", "arriving"}, "promise": {""}}
 _MONEY = re.compile(r"(₹|\brs\.?\s*\d|\binr\b|\d+(?:\.\d+)?\s*k\b|\b\d{1,3},\d{3}\b|\b\d{5,}\b|\blakh|\blacs?\b)", re.I)
@@ -48,7 +48,7 @@ _AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr)\s*\d[\d,]*(?:\.\d+)?(?:\s*/-)?|(?:@
                      re.I)  # in a buyer's note: masked
 NAMES = {"gst_terms": "GST terms", "grade": "grade", "sells_as": "sells", "prefers_calls": "prefers calls",
          "other_number": "other number", "best_time": "best time to reach", "left_business": "left the business"}
-WORDS = {"plus_gst": "GST bill on top", "incl_gst": "price includes GST", "cash": "cash, no bill",
+WORDS = {"plus_gst": "GST bill on top", "plus_gst_9": "GST 9% on top", "plus_gst_18": "GST 18% on top", "incl_gst": "price includes GST", "cash": "cash, no bill",
          "grade_a": "Grade A", "as_is": "As Is", "deals_in": "deals in it", "not_in": "doesn't deal in it",
          "only": "deals only in this", "none": "none now", "has": "has it", "arriving": "coming"}
 

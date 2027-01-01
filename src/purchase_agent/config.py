@@ -84,7 +84,8 @@ class PricingConfig(BaseModel):
     tolerance_pct: float = 5
     target_includes_gst: bool = True
     cash_gst_factor: float = 1.09  # DEC-054: a cash price counts at × this against the GST-inclusive quote
-    gst_compare_divisors: dict[str, float] = {"cash": 1.0, "plus_gst": 1.0, "incl_gst": 1.09, "unknown": 1.0}
+    gst_compare_divisors: dict[str, float] = {"cash": 1.0, "plus_gst": 1.0, "plus_gst_9": 1.0, "plus_gst_18": 0.923729,
+                                              "incl_gst": 1.09, "unknown": 1.0}
     priced_brands: list[str] | Literal["all"] = ["Dell", "HP", "Lenovo"]  # "all": every brand (DEC-214)
     ram_ddr4_from_gen: int = 6
     ram_ddr5_from_gen: int = 13
@@ -94,6 +95,7 @@ class PricingConfig(BaseModel):
     storage_250_ssd_from_gen: int = 10
     extras: PricingExtrasConfig = PricingExtrasConfig()
     ask_gst_terms: bool = True
+    ask_gst_rate: bool = True  # PUR-CR-024: "900+" or "GST extra": ask whether 9% or 18%
     ram_type_rule: Literal["sheet_gen_rule"] = "sheet_gen_rule"
     below_8th_untyped_ram: Literal[
         "price_both_then_ask", "assume_ddr3", "assume_ddr4", "always_ask"

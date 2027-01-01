@@ -112,6 +112,8 @@ def normalise(item: ExtractedItem, cfg: PricingConfig) -> NormalisedItem:
         missing.append("condition")
     if item.gst_terms == "unknown" and cfg.ask_gst_terms:
         missing.append("gst_terms")
+    elif item.gst_terms == "plus_gst" and cfg.ask_gst_rate:  # "900+": 9% or 18%? Asked, not assumed (PUR-CR-024)
+        missing.append("gst_rate")
 
     # Null stays null: pricing asks for anything it needs that the trader didn't write (DEC-032).
     gpu_gb = item.gpu_gb  # the model's reading of the graphics card, 0 = none (DEC-076)

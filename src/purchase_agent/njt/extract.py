@@ -69,7 +69,8 @@ class ExtractedItem(BaseModel):
     qty: int | None
     price_text: str | None
     price_kind: Literal["per_unit", "lot", "unknown"]
-    gst_terms: Literal["plus_gst", "incl_gst", "cash", "unknown"]
+    # plus_gst: GST extra, the rate not told; _9 / _18 only when the message says so (njt/gst.py checks: PUR-CR-024)
+    gst_terms: Literal["plus_gst", "plus_gst_9", "plus_gst_18", "incl_gst", "cash", "unknown"]
     location: str | None
     llm_confidence: Literal["low", "medium", "high"]
 

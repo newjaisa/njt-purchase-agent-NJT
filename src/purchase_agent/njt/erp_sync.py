@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -12,6 +13,11 @@ from purchase_agent.config import Settings, get_secrets
 SYNC_METHOD_PREFIX = "/api/method/nj_features.purchase.agent_sync."
 BOT_API_PREFIX = "/api/method/nj_features.purchase.bot_api."
 _CURSOR_KEY = "last_erp_msg_rowid"
+_RECORDS_KEY = "last_erp_record_at"
+_LAST_MODE: dict[str, str] = {}
+ERP_GST = {"plus_gst": "GST extra, 9% or 18% not told", "plus_gst_9": "GST extra 9%", "plus_gst_18": "GST extra 18%",
+           "incl_gst": "GST included", "cash": "Cash"}  # else "Not told": never taken as cash (PUR-CR-024)
+ERP_OUTCOME = {"accepted_counter": "Accepted", "lost": "Lost"}
 
 
 def _erp_client_config(s: Settings) -> tuple[dict[str, str] | None, str, float]:
@@ -51,10 +57,13 @@ def get_bot_data_source(
         ctrl = _post_bot_api(s, "get_controls", transport=transport)
         mode = str(ctrl.get("bot_data_source") or "").strip()
         if mode in ("Sheets Only", "Sheets + ERP Mirror", "ERP Primary"):
+            _LAST_MODE["mode"] = mode
             return mode
     except Exception:
         pass
-    return "Sheets Only"
+    # The ERP didn't answer. While the ERP was in charge it stays so: this pass then sends nothing (its approvals can't
+    # be read), rather than act on a Sheet nobody keeps any more
+    return "ERP Primary" if _LAST_MODE.get("mode") == "ERP Primary" else "Sheets Only"
 
 
 def _erp_headers() -> dict[str, str] | None:
@@ -72,6 +81,48 @@ def _phone_from_chat_id(chat_id: str) -> str:
 
 def _get_conn(db_obj: Any):
     return getattr(db_obj, "db", None) or getattr(db_obj, "conn", None)
+
+
+def _state(conn: Any, key: str, value: str | None = None) -> str | None:
+    """What this sync remembers between passes: read, or written when a value is given."""
+    conn.execute("CREATE TABLE IF NOT EXISTS erp_sync_state (key TEXT PRIMARY KEY, value TEXT)")
+    if value is not None:
+        conn.execute("INSERT OR REPLACE INTO erp_sync_state (key, value) VALUES (?, ?)", (key, value))
+        if getattr(conn, "in_transaction", False):
+            conn.commit()
+        return value
+    row = conn.execute("SELECT value FROM erp_sync_state WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def changed_records(store: Any, limit: int = 100) -> tuple[list[dict], str]:
+    """The offers that changed since the last pass, also by the conversation (a counter sent, accepted, lost), and the
+    moment to remember once they are in the ERP. The first time: from ten minutes ago, never the whole history."""
+    conn = _get_conn(store)
+    since = _state(conn, _RECORDS_KEY) or _state(
+        conn, _RECORDS_KEY, (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(timespec="seconds"))
+    rows = conn.execute("SELECT body, updated_at FROM records WHERE updated_at >= ? ORDER BY updated_at LIMIT ?",
+                        (since, limit)).fetchall()
+    if len(rows) == limit and rows[0][1] != rows[-1][1]:  # cut inside a second: that second waits for the next pass
+        rows = [r for r in rows if r[1] != rows[-1][1]]
+    # an offer the ERP refused (say, a link it doesn't have) is tried again, ten times
+    again = [json.loads(r[0]) for r in conn.execute(
+        "SELECT body FROM records WHERE record_id IN (SELECT substr(key, 7) FROM erp_sync_state WHERE key LIKE 'retry:%' "
+        "AND CAST(value AS INTEGER) BETWEEN 1 AND 9)").fetchall()]
+    fresh = list(again)
+    seen = {r.get("record_id") for r in again}
+    for body, _at in rows:  # the last second is read again next time: unchanged ones are left out
+        rec = json.loads(body)
+        if rec.get("record_id") not in seen and _state(conn, f"record:{rec.get('record_id')}") != _signature(rec):
+            fresh.append(rec)
+    return fresh, rows[-1][1] if rows else since
+
+
+def _signature(rec: dict) -> str:
+    lot = rec.get("lot") or {}
+    return json.dumps([rec.get(k) for k in ("item", "condition", "gst_terms", "qty", "their_price_inr", "target_inr", "outcome",
+                                            "last_counter_inr", "offer_status", "lost_reason", "flags", "sheet_hidden")]
+                      + [lot.get(k) for k in ("units", "quote_as_is", "their_lot_price", "gst_terms")], default=str)
 
 
 def push_messages_to_erp(
@@ -228,85 +279,169 @@ def _lookup_thread_id(conn: Any, record_id: str) -> str:
         return ""
 
 
+def _offered(conn: Any, record_id: str) -> list[float]:
+    """Every price per piece we offered in this offer's conversation, in order."""
+    if conn is None or not record_id:
+        return []
+    try:
+        row = conn.execute("SELECT state FROM offers WHERE offer_id = ? LIMIT 1", (record_id,)).fetchone()
+        return [p for p in (json.loads(row[0]).get("offered") or []) if p] if row else []
+    except Exception:
+        return []
+
+
+def _bid_payload(s: Settings, d: dict, conn: Any) -> dict | None:
+    """One offer, or one lot as a whole, as the ERP's Purchase Bid takes it. None: not an offer, or nobody to give it to."""
+    chat = str(d.get("chat_id") or "")
+    phone = _phone_from_chat_id(str(d.get("trader_phone") or d.get("sender_phone") or ("" if "g.us" in chat else chat)))
+    lot, item = d.get("lot") or {}, str(d.get("item") or d.get("config") or "").strip()
+    if d.get("offer_status") == "superseded" or d.get("sheet_hidden") or d.get("lot_id") or not phone or not (item or lot):
+        return None
+    if "item_index" in d and d["item_index"] is None and not lot:
+        return None  # a greeting, a question
+    terms = str((lot.get("gst_terms") if lot else d.get("gst_terms")) or "").lower()
+    terms = {"with gst": "incl_gst"}.get(terms, terms)
+    billing_mode = "Cash" if terms == "cash" else "GST"
+    factor = 1.0 if billing_mode == "Cash" else s.pricing.cash_gst_factor  # our target is a cash one; the ERP's has GST in it
+    target = d.get("target") or d.get("target_price") or (round(d["target_inr"] * factor, 2) if d.get("target_inr") else 0)
+    qty = (lot.get("units") if lot else d.get("qty")) or 1
+    rate = d.get("their_price") or d.get("their_price_inr") or 0
+    if lot:
+        item = f"Lot {lot.get('lot_ref') or ''}: {lot.get('units') or '?'} units in {lot.get('lines') or '?'} configurations".replace("  ", " ")
+        rate = round((lot.get("their_lot_price") or 0) / qty, 2)
+    line = {
+        "claimed_item": "" if lot else item,
+        "claimed_config": item if lot else str(d.get("config") or item),
+        "grade": str(d.get("condition") or "Either"),
+        "qty": qty,
+        "rate": rate,
+        "billing_mode": billing_mode,
+        "gst_terms": ERP_GST.get(terms, "Not told"),
+        "floor": d.get("floor") or 0,
+        "target": target,
+        "ceiling": d.get("ceiling") or 0,
+    }
+    rec_id = str(d.get("record_id") or "")
+    thread = str(d.get("thread_id") or "") or _lookup_thread_id(conn, rec_id)
+    return {
+        "phone": phone, "billing_mode": billing_mode, "lines": json.dumps([line]),
+        "source_message_id": thread or rec_id or d.get("message_id") or d.get("offer_id") or "",
+        "offer_tags": d.get("flags") or "",
+        **({"agent_lot_id": rec_id, "agent_quote_value": lot.get("quote_as_is") or 0} if lot else {}),
+    }
+
+
 def mirror_records_to_erp(
     s: Settings,
     records: list[Any],
     transport: httpx.BaseTransport | None = None,
     store: Any = None,
 ) -> dict[str, int]:
-    """Mirror parsed offer/lot Records to ERP Purchase Bid via bot_api.upsert_lot_bid."""
+    """Each offer on its Purchase Bid in the ERP: the trader's words, every price we offered (its Offer Rounds), and what
+    became of it. An accepted price waits there for a person; nothing here approves a bid (PUR-CR-024)."""
     headers, base_url, _ = _erp_client_config(s)
     if not headers or not base_url or not records:
         return {"synced": 0, "errors": 0}
     conn = _get_conn(store) if store is not None else None
-    synced = 0
-    errors = 0
+    synced = errors = 0
     for rec in records:
         d = rec.model_dump() if hasattr(rec, "model_dump") else dict(rec)
-        if d.get("offer_status") == "superseded" or d.get("sheet_hidden"):
-            continue
-        phone = _phone_from_chat_id(str(d.get("trader_phone") or d.get("sender_phone") or d.get("chat_id") or ""))
-        item = str(d.get("item") or d.get("config") or "").strip()
-        if not phone or not item:
-            continue
-        gst_raw = str(d.get("gst_terms") or "").lower()
-        billing_mode = "Cash" if any(k in gst_raw for k in ("non", "cash", "without")) else "GST"
-        line = {
-            "claimed_item": item,
-            "claimed_config": str(d.get("config") or item),
-            "grade": str(d.get("condition") or "Either"),
-            "qty": d.get("qty") or 1,
-            "rate": d.get("their_price") or d.get("their_price_inr") or 0,
-            "billing_mode": billing_mode,
-            "floor": d.get("floor") or 0,
-            "target": d.get("target") or d.get("target_price") or d.get("target_inr") or 0,
-            "ceiling": d.get("ceiling") or 0,
-        }
-        rec_id = str(d.get("record_id") or "")
-        thread_id = str(d.get("thread_id") or "") or _lookup_thread_id(conn, rec_id)
-        payload = {
-            "phone": phone,
-            "billing_mode": billing_mode,
-            "lines": json.dumps([line]),
-            "source_message_id": thread_id or rec_id or d.get("message_id") or d.get("offer_id") or "",
-            "offer_tags": d.get("flags") or "",
-        }
+        payload = _bid_payload(s, d, conn)
         try:
-            res = _post_bot_api(s, "upsert_lot_bid", data=payload, transport=transport, min_timeout=30.0)
-            synced += 1
-            bid_name = (res or {}).get("bid") if isinstance(res, dict) else None
-            outcome = str(d.get("outcome") or "").strip().lower()
-            if bid_name and outcome in ("winning", "won", "lost", "rejected"):
-                mapped = "Approved" if outcome in ("winning", "won") else "Rejected"
-                try:
-                    _post_bot_api(
-                        s,
-                        "update_bid_outcome",
-                        data={
-                            "bid_name": bid_name,
-                            "status": mapped,
-                            "notes": str(d.get("reason") or ""),
-                            "offer_tags": str(d.get("flags") or ""),
-                        },
-                        transport=transport,
-                        min_timeout=20.0,
-                    )
-                except Exception as exc:
-                    print(f"erp sync: update_bid_outcome failed ({type(exc).__name__}: {exc})")
+            if payload:
+                res = _post_bot_api(s, "upsert_lot_bid", data=payload, transport=transport, min_timeout=30.0) or {}
+                synced += 1
+                if bid := res.get("bid"):
+                    _bid_progress(s, d, bid, conn, transport)
+            if conn is not None and d.get("record_id"):
+                _state(conn, f"record:{d['record_id']}", _signature(d))
+                if _state(conn, f"retry:{d['record_id']}"):
+                    _state(conn, f"retry:{d['record_id']}", "0")
+        except httpx.TransportError:
+            raise  # the ERP isn't there: all of it waits for the next pass
         except Exception as exc:
             resp_obj = getattr(exc, "response", None)
             body_txt = resp_obj.text[:400] if resp_obj is not None and getattr(resp_obj, "text", None) else ""
-            print(f"erp sync: upsert_lot_bid failed ({type(exc).__name__}: {exc}) {body_txt}")
+            print(f"erp sync: offer {d.get('record_id')} failed ({type(exc).__name__}: {exc}) {body_txt}")
             errors += 1
+            if conn is not None and d.get("record_id"):
+                _state(conn, f"retry:{d['record_id']}", str(int(_state(conn, f"retry:{d['record_id']}") or 0) + 1))
     return {"synced": synced, "errors": errors}
+
+
+def _bid_progress(s: Settings, d: dict, bid: str, conn: Any, transport: httpx.BaseTransport | None) -> None:
+    terms = ERP_GST.get(str(d.get("gst_terms") or ""), "")
+    offered = _offered(conn, str(d.get("record_id") or "")) or ([d["last_counter_inr"]] if d.get("last_counter_inr") else [])
+    if offered and not d.get("lot"):
+        _post_bot_api(s, "add_offer_round", {"bid_name": bid, "rates": json.dumps(offered), "gst_terms": terms},
+                      transport=transport, min_timeout=20.0)
+    outcome = ERP_OUTCOME.get(str(d.get("outcome") or "").lower()) or ("At Target" if d.get("tab") == "Winning" else None)
+    if outcome:
+        _post_bot_api(s, "update_bid_outcome", {
+            "bid_name": bid, "outcome": outcome, "rate": d.get("their_price_inr") or 0, "gst_terms": terms,
+            "notes": str(d.get("lost_reason") if outcome == "Lost" else d.get("reason") or "").replace("_", " "),
+            "offer_tags": str(d.get("flags") or "")}, transport=transport, min_timeout=20.0)
+
+
+# --- what waits for a person -----------------------------------------------------------------------------------------
+
+# the agent's own state of a message for approval → the ERP's Agent Review
+_REVIEW_STATUS = {"waiting": "Pending", "blocked": "Pending", "failed": "Pending", "sending": "Pending", "sent": "Sent",
+                  "unconfirmed": "Closed", "undelivered": "Closed", "expired": "Expired", "cancelled": "Closed"}
+
+
+def _local(at: str | None, hours: float = 0) -> str:
+    """An ISO moment as the ERP keeps it (India time, no offset)."""
+    if not at:
+        return ""
+    t = datetime.fromisoformat(at)
+    t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return (t.astimezone(timezone(timedelta(hours=5, minutes=30))) + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def reviews_waiting(s: Settings, store: Any, records: list[dict] | None = None, mirror: bool = False) -> list[dict]:
+    """What a person must see in Agent Review, new or changed since the ERP last had it: messages to approve and what
+    became of them, the traders' questions only a person answers, and offers handed to a person. Each has its own
+    agent_ref, so the ERP keeps one record of it."""
+    from purchase_agent.njt import plain
+
+    conn, out = _get_conn(store), []
+    hours = float(s.conversation.get("window_hours") or 24)
+    where = "Approve it in the Google Sheet: the ERP only shows it" if mirror else "Approve it here: the agent then sends it"
+    for r in conn.execute("SELECT * FROM outbox WHERE mode = 'approve' AND (status IN ('waiting', 'blocked', 'failed', 'sending') "
+                          "OR reply_id IN (SELECT substr(key, 8) FROM erp_sync_state WHERE key LIKE 'review:%')) "
+                          "ORDER BY created_at DESC LIMIT 200").fetchall():
+        r = dict(r)
+        last = store.last_inbound_at(r["chat_id"]) if hasattr(store, "last_inbound_at") else None
+        out.append({"agent_ref": r["reply_id"], "review_type": "Approval", "phone_number": r["phone"] or r["chat_id"],
+                    "reason": plain.action(r["action"]), "action": r["action"], "mode": r["mode"], "draft_text": r["text"],
+                    "notes": r["detail"] or "", "next_step": where, "channel": "Group" if "g.us" in r["chat_id"] else "DM",
+                    "status": _REVIEW_STATUS.get(r["status"], "Closed"), "expires_on": _local(last or r["created_at"], hours)})
+    for a in store.asks(None, ("needs_reply", "buyer_replied", "answered")):
+        waits = a["status"] == "needs_reply"
+        if waits or _state(conn, f"review:ask:{a['ask_id']}"):
+            out.append({"agent_ref": f"ask:{a['ask_id']}", "review_type": "Question", "phone_number": a["chat_id"],
+                        "reason": str(a["kind"] or "").replace("_", " "), "summary": a["summary"] or "", "next_step": "Answer the supplier",
+                        "channel": "Group" if "g.us" in a["chat_id"] else "DM", "status": "Pending" if waits else "Closed"})
+    for d in records or []:
+        if str(d.get("outcome") or "").lower() in ("needs_human", "escalated") and not d.get("sheet_hidden"):
+            out.append({"agent_ref": f"offer:{d.get('thread_id') or d.get('record_id')}", "review_type": "Escalation",
+                        "phone_number": str(d.get("sender_phone") or d.get("chat_id") or ""), "reason": plain.clean(d.get("reason")) or "Needs a person",
+                        "summary": str(d.get("item") or ""), "channel": "WhatsApp", "status": "Pending"})
+    return [r for r in out if _state(conn, f"review:{r['agent_ref']}") != _review_signature(r)]
+
+
+def _review_signature(r: dict) -> str:
+    return json.dumps([r.get(k) for k in ("status", "draft_text", "reason", "notes", "next_step", "summary")], default=str)
 
 
 def mirror_reviews_to_erp(
     s: Settings,
     reviews: list[dict[str, Any]],
     transport: httpx.BaseTransport | None = None,
+    store: Any = None,
 ) -> dict[str, int]:
-    """Mirror Approval / Question / Escalation items to ERP Agent Review."""
+    """Mirror Approval / Question / Escalation items to ERP Agent Review, one record per agent_ref."""
     headers, base_url, _ = _erp_client_config(s)
     if not headers or not base_url or not reviews:
         return {"synced": 0, "errors": 0}
@@ -323,10 +458,13 @@ def mirror_reviews_to_erp(
             "mode": r.get("mode") or "",
             "channel": r.get("channel") or "",
             "draft_text": r.get("draft_text") or "",
+            **{k: r[k] for k in ("agent_ref", "status", "notes", "expires_on") if r.get(k)},
         }
         try:
             _post_bot_api(s, "create_review", data=payload, transport=transport)
             synced += 1
+            if store is not None and r.get("agent_ref"):
+                _state(_get_conn(store), f"review:{r['agent_ref']}", _review_signature(r))
         except Exception:
             errors += 1
     return {"synced": synced, "errors": errors}
@@ -344,6 +482,7 @@ def fetch_erp_tabs(
     groups_res = _post_bot_api(s, "get_trader_groups", data={"only_enabled": 0}, transport=transport) or {}
     approved_res = _post_bot_api(s, "fetch_approved", transport=transport) or {}
     faq_res = _post_bot_api(s, "get_faq", transport=transport) or {}
+    lots_res = _post_bot_api(s, "get_lot_offers", transport=transport) or {}
 
     sending = "true" if ctrl.get("agent_sending_enabled") else "false"
     trader_rows = []
@@ -363,10 +502,11 @@ def fetch_erp_tabs(
         phone_val = r.get("phone_number") or r.get("trader_phone") or ""
         text_val = r.get("text_to_send") or r.get("draft_text") or ""
         approved_rows.append({
-            "reply_id": r.get("name") or "",
+            "reply_id": r.get("agent_ref") or r.get("name") or "",  # the agent's own number of the message
             "trader_phone": phone_val,
             "chat_id": phone_val,
-            "draft_text": text_val,
+            "draft_text": r.get("draft_text") or text_val,
+            "edited_text": r.get("edited_text") or "",
             "text": text_val,
             "approve": "true",
         })
@@ -386,7 +526,8 @@ def fetch_erp_tabs(
         TRADER_GROUPS_TAB: list(groups_res.get("groups") or []),
         PENDING_REPLIES.name: approved_rows,
         FAQ_TAB: faq_rows,
-        LOTS: [],
+        LOTS: [{"lot_id": r["lot_id"], "our_offer": f"{r['our_offer'] / 100000:g} lakh {r.get('terms') or ''}".strip()}
+               for r in lots_res.get("lots") or [] if r.get("lot_id") and r.get("our_offer")],
     }
 
 
@@ -422,11 +563,21 @@ def run_shadow_mirror(
     if mode != "ERP Primary" and trader_groups:
         out["trader_groups"] = mirror_trader_groups_to_erp(s, trader_groups, transport=transport)
 
-    if records:
-        out["records"] = mirror_records_to_erp(s, records, transport=transport, store=store)
-
-    if reviews:
-        out["reviews"] = mirror_reviews_to_erp(s, reviews, transport=transport)
+    try:
+        upto = None
+        if records is None and _get_conn(store) is not None:
+            records, upto = changed_records(store)
+        if records:
+            out["records"] = mirror_records_to_erp(s, records, transport=transport, store=store)
+        if upto:
+            _state(_get_conn(store), _RECORDS_KEY, upto)
+        if reviews is None and _get_conn(store) is not None:
+            plain_records = [r.model_dump() if hasattr(r, "model_dump") else dict(r) for r in records or []]
+            reviews = reviews_waiting(s, store, plain_records, mirror=mode != "ERP Primary")
+        if reviews:
+            out["reviews"] = mirror_reviews_to_erp(s, reviews, transport=transport, store=store)
+    except Exception as e:
+        out["offers_error"] = f"{type(e).__name__}: {e}"
 
     return out
 

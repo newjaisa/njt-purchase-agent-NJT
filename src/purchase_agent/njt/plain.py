@@ -76,7 +76,7 @@ FIELDS = {
     "price": "price", "which_model": "model", "device_type": "laptop or desktop", "brand": "brand", "cpu_tier": "processor",
     "cpu_gen": "generation", "ram_gb": "RAM", "ram_type": "RAM type", "storage_gb": "storage", "storage_type": "SSD or HDD",
     "condition": "grade", "working": "working", "screen_in": "screen size", "touch": "touch", "gpu_gb": "graphics card",
-    "price_kind": "per piece or lot", "gst_terms": "GST terms", "qty": "quantity", "paint": "body scratches",
+    "price_kind": "per piece or lot", "gst_terms": "GST terms", "gst_rate": "GST 9% or 18%", "qty": "quantity", "paint": "body scratches",
     "paint_raw": "body scratches", "display": "screen marks", "display_raw": "screen marks", "battery": "battery",
     "battery_raw": "battery",
 }
@@ -87,7 +87,7 @@ STATUSES = {
     "lost": "Lost", "closed": "Closed", "superseded": "Replaced by a newer message",
 }
 CONDITIONS = {"grade_a": "Grade A", "as_is": "As Is", "import": "Import", "grade_b": "Grade B", "unknown": "not stated"}
-GST = {"plus_gst": "+ GST", "incl_gst": "incl. GST", "cash": "cash", "unknown": "not stated"}
+GST = {"plus_gst": "+ GST", "plus_gst_9": "+ GST 9%", "plus_gst_18": "+ GST 18%", "incl_gst": "incl. GST", "cash": "cash", "unknown": "not stated"}
 CHECKS = {  # DEC-073: the Grade A answers' meaning, as the config column shows them
     "paint_check": ("body", {"fine": "no paint needed", "needs_paint": "needs paint"}),
     "screen_check": ("screen", {"clean": "clean", "keyboard_imprint": "keyboard imprint", "white_patches": "white patches",

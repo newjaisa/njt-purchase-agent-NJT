@@ -33,7 +33,7 @@ from purchase_agent.njt.demand import Demand
 from purchase_agent.njt.extract import (DOCUMENT_PROMPT_VERSION, ITEM_INTENTS, PAPERWORK, PROMPT_VERSION, ExtractedItem,
                                         FileLayout, extract, extract_document, guess_models, read_layout)
 from purchase_agent.njt.normalise import PER_PIECE_IN_BAND, normalise
-from purchase_agent.njt import erp_pricing
+from purchase_agent.njt import erp_pricing, gst
 from purchase_agent.njt.pricing import PriceTemplate, target_for
 
 INBOUND_ROLES = {"trader", "unknown"}
@@ -453,6 +453,7 @@ class Pipeline:
         batch = not list_items and any(normalise(it, self.s.pricing).lot_price_inr is not None for it in ex.items)
         if text_list or batch:  # a lot pasted as text, or priced as a whole: quoted on the Lots tab (DEC-061, DEC-094)
             return records + self._text_lot(m, ex.items, versions, text_list) + ([mail] if mail else [])
+        ex.items = [gst.checked(it, m.text) for it in ex.items]  # 9% or 18% only as the message says (PUR-CR-024)
         items, from_memory = _with_standing(ex.items, standing)
         caption = [self.item(m, f"-{n}", item, versions) for n, item in enumerate(items, start=1)]
         caption = [r.model_copy(update={"flags": ", ".join(filter(None, [r.flags, *from_memory[i]]))}) if from_memory[i] else r
@@ -840,11 +841,12 @@ class Pipeline:
         now = r.get("extracted")
         if not (now and before):
             return None
+        now = gst.answered(now, before, m.text)  # "18%": the GST rate of the price we have (PUR-CR-024)
         now, unsaid = evidenced(now, before, m.text)  # DEC-211: never another offer's specs from the chat around
         item = carry_over(before, now)
         kept = _kept_from_memory(before_flags, before, item, now)
         item, filled = _standing_fill(item, standing)
-        if item == now and not kept:
+        if item == r["extracted"] and not kept:
             return None
         versions = dict(model=r.get("model"), prompt_version=r.get("prompt_version"), intent=r.get("intent"),
                         asks=r.get("asks") or [])
@@ -989,7 +991,8 @@ class Pipeline:
                 # DEC-137: per piece it would be far above the target, for the lot a fair price a piece: the lot's
                 n.unit_price_inr = n.unit_price_inr / n.qty
                 flags = [f for f in flags if f != PER_PIECE_IN_BAND] + ["lot_price_assumed_from_target"]
-            gst_asked = n.gst_terms == "unknown" and cfg.ask_gst_terms  # asked, not assumed (DEC-032)
+            # asked, not assumed (DEC-032; "GST extra" without 9% or 18%: PUR-CR-024)
+            gst_asked = (n.gst_terms == "unknown" and cfg.ask_gst_terms) or (n.gst_terms == "plus_gst" and cfg.ask_gst_rate)
             if target and target > 0 and n.unit_price_inr and not gst_asked:
                 if n.gst_terms == "unknown":
                     flags.append("gst_terms_assumed_cash")  # DEC-020, when ask_gst_terms is off

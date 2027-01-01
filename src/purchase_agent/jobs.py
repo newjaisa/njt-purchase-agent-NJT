@@ -239,39 +239,11 @@ class Jobs:
             except Exception:
                 trader_groups = []
 
-        reviews: list[dict] = []
-        for rec in (records or []):
-            d = rec.model_dump() if hasattr(rec, "model_dump") else dict(rec)
-            out_val = str(d.get("outcome") or "").lower()
-            if out_val in ("needs_human", "escalated"):
-                reviews.append({
-                    "review_type": "Escalation",
-                    "phone_number": str(d.get("trader_phone") or d.get("chat_id") or ""),
-                    "reason": str(d.get("reason") or out_val),
-                    "summary": str(d.get("item") or d.get("config") or ""),
-                    "channel": "WhatsApp",
-                })
-        if hasattr(self.store, "pending_replies"):
-            try:
-                for pr in (self.store.pending_replies() or []):
-                    reviews.append({
-                        "review_type": "Approval",
-                        "phone_number": str(pr.get("chat_id") or pr.get("trader_phone") or ""),
-                        "reason": str(pr.get("reason") or "Pending reply approval"),
-                        "summary": str(pr.get("summary") or ""),
-                        "draft_text": str(pr.get("text") or pr.get("draft_text") or ""),
-                        "channel": "WhatsApp",
-                    })
-            except Exception:
-                pass
-
         out = erp_sync.run_shadow_mirror(
             self.s,
-            self.store,
-            records=records,
+            self.store,  # the offers and what waits for a person are read from it: what changed since the last pass
             traders=traders,
             trader_groups=trader_groups,
-            reviews=reviews or None,
         )
         msgs = out.get("messages") or {}
         if isinstance(msgs, dict) and msgs.get("pushed"):
