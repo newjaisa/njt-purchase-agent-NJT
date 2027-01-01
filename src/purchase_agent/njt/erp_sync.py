@@ -125,6 +125,15 @@ def _signature(rec: dict) -> str:
                       + [lot.get(k) for k in ("units", "quote_as_is", "their_lot_price", "gst_terms")], default=str)
 
 
+def _ist(sent_at: str | None) -> str:
+    """WhatsApp gives UTC; ERP keeps India time without a zone. Without this a chat stood 5:30 hours early in its timeline."""
+    try:
+        at = datetime.fromisoformat(sent_at or "")
+    except ValueError:
+        return ""
+    return (at.astimezone(timezone(timedelta(hours=5, minutes=30))) if at.tzinfo else at).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def push_messages_to_erp(
     s: Settings,
     db: Any,
@@ -186,7 +195,7 @@ def push_messages_to_erp(
                 "source": "trader" if dir_norm == "Inbound" else ("buyer" if body.get("is_echo") else "agent"),
                 "message": text,
                 "media_url": media_url,
-                "timestamp": (sent_at or "").replace("T", " ")[:19],
+                "timestamp": _ist(sent_at),
             }
         )
 

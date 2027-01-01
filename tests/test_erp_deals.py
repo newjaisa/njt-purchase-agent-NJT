@@ -233,6 +233,11 @@ def test_a_buyer_takes_a_supplier_in_the_erp_and_hands_him_back(tmp_path, key):
     assert c.store.buyer_holds()[c.chat]["state"] == "released", c.store.buyer_holds()
 
 
+def test_chat_times_reach_the_erp_in_india_time():
+    assert erp_sync._ist("2027-01-01T13:51:29+00:00") == "2027-01-01 19:21:29"
+    assert erp_sync._ist("2027-01-01T19:21:29+05:30") == "2027-01-01 19:21:29" and erp_sync._ist(None) == ""
+
+
 def play(c, sync, approve, tabs):
     """An offer, our price approved in the ERP with an edited text, sent, accepted. sync, approve and tabs reach the ERP."""
     from purchase_agent.njt.decide import PENDING_REPLIES
