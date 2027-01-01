@@ -495,6 +495,7 @@ def fetch_erp_tabs(
             row["language"] = "hinglish"
         elif lang_raw in ("en", "english"):
             row["language"] = "english"
+        row["memory_notes"] = str(t.get("memory_notes") or t.get("buyer_notes") or "")  # Supplier > Buyer Notes: read when the buyer hands back
         trader_rows.append(row)
 
     approved_rows = []
