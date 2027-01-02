@@ -214,6 +214,30 @@ def test_our_offer_for_a_lot_comes_from_the_erp(tmp_path, key):
     assert lots.buyer_offer(offers["lot-1"]) == (985000, "gst") and lots.buyer_offer(offers["small"]) == (85000, None), offers
 
 
+def test_a_buyer_takes_a_supplier_in_the_erp_and_hands_him_back(tmp_path, key):
+    c, trader = deal(tmp_path), {"trader_phone": "", "agent_enabled": "true", "opted_in": "true", "buyer_has_it": "true", "buyer_notes": ""}
+    def erp(q):
+        name = q.url.path.rsplit(".", 1)[-1]
+        out = {"traders": [trader]} if name == "get_traders" else {"agent_sending_enabled": True} if name == "get_controls" else {}
+        return httpx.Response(200, json={"message": out})
+    def row():
+        return {**erp_sync.fetch_erp_tabs(get_settings(), transport=httpx.MockTransport(erp))["Traders"][0]}
+    now = datetime.now(timezone.utc)
+    c.talk.note_reader = lambda text: SimpleNamespace(offers_closed="yes" if "bought" in text else "unclear", why="the note")
+    c.talk.traders = {c.chat: row()}
+    c.talk.buyer_holds(now)
+    assert c.store.takeover_until(c.chat) > (now + timedelta(days=365)).isoformat()  # his until it is unticked
+    trader.update(buyer_has_it="false", buyer_notes="All 20 bought on call")
+    c.talk.traders = {c.chat: row()}
+    c.talk.buyer_holds(now + timedelta(minutes=5))
+    assert c.store.buyer_holds()[c.chat]["state"] == "released", c.store.buyer_holds()
+
+
+def test_chat_times_reach_the_erp_in_india_time():
+    assert erp_sync._ist("2027-01-01T13:51:29+00:00") == "2027-01-01 19:21:29"
+    assert erp_sync._ist("2027-01-01T19:21:29+05:30") == "2027-01-01 19:21:29" and erp_sync._ist(None) == ""
+
+
 def play(c, sync, approve, tabs):
     """An offer, our price approved in the ERP with an edited text, sent, accepted. sync, approve and tabs reach the ERP."""
     from purchase_agent.njt.decide import PENDING_REPLIES
